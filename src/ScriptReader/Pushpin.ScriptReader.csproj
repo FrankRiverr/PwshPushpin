@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <RootNamespace>PwshPushpin.ScriptReader.PSReadLine</RootNamespace>
+    <AssemblyName>Pushpin.ScriptReader</AssemblyName>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <Deterministic>true</Deterministic>
+    <PathMap>$(MSBuildProjectDirectory)=/src/ScriptReader</PathMap>
+    <InformationalVersion>$(Version)+psreadline.2.4.5</InformationalVersion>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="obj/source/*.cs;ScopedDraft.cs;WindowsSettings.cs;DraftCompletions.cs;DraftEditing.cs" />
+    <EmbeddedResource Include="obj/source/PSReadLineResources.resx" LogicalName="Microsoft.PowerShell.PSReadLine.PSReadLineResources.resources" />
+    <PackageReference Include="PowerShellStandard.Library" Version="5.1.0" />
+    <PackageReference Include="Microsoft.CSharp" Version="4.7.0" />
+    <Reference Include="Microsoft.PowerShell.PSReadLine" HintPath="$(InstalledModule)/Microsoft.PowerShell.PSReadLine.dll" Private="false" />
+    <Reference Include="Microsoft.PowerShell.Pager" HintPath="$(InstalledModule)/Microsoft.PowerShell.Pager.dll" Private="false" />
+    <Reference Include="Microsoft.PowerShell.PSReadLine.Polyfiller" HintPath="$(InstalledModule)/netstd/Microsoft.PowerShell.PSReadLine.Polyfiller.dll" Private="false" />
+  </ItemGroup>
+</Project>

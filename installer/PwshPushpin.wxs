@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="PwshPushpin $(var.ModuleVersion) (x64)"
+           Manufacturer="PwshPushpin" Version="$(var.ModuleVersion)"
+           ProductCode="$(var.ProductCode)" UpgradeCode="{BEA4F336-AA6F-43C2-B338-7162F68C364B}"
+           Language="1033" InstallerVersion="500" Scope="perMachine" Compressed="yes">
+    <SummaryInformation Description="PowerShell 7 task launcher module" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer or different build of PwshPushpin is already installed. Remove it before installing this version." />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="PUSHPIN_RELEASE" Value="$(var.ModuleVersion)" />
+    <Property Id="PUSHPIN_PAYLOAD_SHA256" Value="$(var.Digest)" />
+    <Property Id="PUSHPIN_EXISTING" Secure="yes">
+      <DirectorySearch Id="ExistingModule" Path="[ProgramFiles64Folder]PowerShell\Modules\PwshPushpin" Depth="1">
+        <FileSearch Id="ExistingManifest" Name="PwshPushpin.psd1" />
+      </DirectorySearch>
+    </Property>
+    <Launch Condition="Installed OR VersionNT64" Message="PwshPushpin requires 64-bit Windows." />
+    <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT PUSHPIN_EXISTING OR ACTION = &quot;ADMIN&quot;"
+            Message="An unmanaged PwshPushpin module was found in Program Files. Move the existing copy out of PowerShell\Modules before installing this package." />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="POWERSHELLDIR" Name="PowerShell">
+        <Directory Id="MODULESDIR" Name="Modules">
+          <Directory Id="PUSHPINDIR" Name="PwshPushpin">
+            <Directory Id="INSTALLFOLDER" Name="$(var.ModuleVersion)" />
+          </Directory>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="PushpinModule" Title="PwshPushpin for PowerShell 7" Level="1">
+      <ComponentGroupRef Id="PushpinFiles" />
+    </Feature>
+    <UIRef Id="WixUI_Common" />
+    <UI>
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes" />
+      <TextStyle Id="Heading" FaceName="Segoe UI" Size="13" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="UserExit" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="ResumeDlg" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="100" />
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Dialog Id="ConfirmPushpin" Width="380" Height="242" Title="[ProductName] Setup">
+        <Control Id="Title" Type="Text" X="18" Y="13" Width="348" Height="25" Text="{\Heading}PwshPushpin $(var.ModuleVersion)" Transparent="yes" />
+        <Control Id="Intro" Type="Text" X="18" Y="46" Width="345" Height="30" Text="Install the PowerShell module for all users. Requires x64 PowerShell 7.3 or later. The interactive editor also needs PSReadLine 2.4.5." />
+        <Control Id="Location" Type="Text" X="18" Y="82" Width="345" Height="30" Text="Destination: [INSTALLFOLDER]" />
+        <Control Id="Note" Type="Text" X="18" Y="116" Width="345" Height="42" Text="Close existing PowerShell sessions before upgrading. A current-user installation can take precedence. Setup leaves that installation and your profiles untouched." />
+        <Control Id="Help" Type="Text" X="18" Y="162" Width="345" Height="25" Text="After installation, open a new pwsh and run New-Starter -Help." />
+        <Control Id="Rule" Type="Line" X="0" Y="194" Width="380" Height="1" />
+        <Control Id="Install" Type="PushButton" X="211" Y="205" Width="74" Height="23" Default="yes" ElevationShield="yes" Text="&amp;Install">
+          <Publish Event="EndDialog" Value="Return" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="293" Y="205" Width="69" Height="23" Cancel="yes" Text="Cancel">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+      <InstallUISequence>
+        <Show Dialog="ConfirmPushpin" Before="ProgressDlg" Condition="NOT Installed AND UILevel = 5" />
+      </InstallUISequence>
+    </UI>
+  </Package>
+</Wix>
