@@ -94,7 +94,19 @@ function Invoke-GuestMsi {
     "PASS $Label, MSI status $($process.ExitCode)"
 }
 
+function Test-GuestImage {
+    param([bool]$Installed)
+
+    $roots = @(Get-GuestNativeImageRoot)
+    if ($Installed) {
+        Assert-Guest ($roots.Count -eq 1 -and $roots[0] -eq $adapter) 'Expected only the installed setup adapter as the NGen root.'
+    } else {
+        Assert-Guest (!$roots.Count) 'An NGen root survived removal or rollback.'
+    }
+}
+
 function Test-GuestFiles {
+    Test-GuestImage $true
     Assert-Guest ((Get-PushpinModuleDigest $directory) -ceq $candidate.Digest) 'Installed module differs from the recorded payload.'
 }
 
@@ -104,7 +116,9 @@ $pkg = Get-PushpinReleaseInfo "$PSScriptRoot\..\PwshPushpin"
 $base = Join-Path $env:ProgramFiles 'PowerShell\Modules\PwshPushpin'
 $directory = Join-Path $base $pkg.Version.ToString()
 $controller = Join-Path $directory 'Private\Launcher\Pushpin.Controller.exe'
+$adapter = Join-Path $directory 'Private\Launcher\Pushpin.Startup.exe'
 Confirm-CleanGuest $base
+Test-GuestImage $false
 $candidate = Read-Installer $Msi
 Assert-Guest ($candidate.Version -ceq $pkg.Version.ToString() -and $candidate.ProductVersion -eq $pkg.Version) 'The MSI release must match the checked sources.'
 $logs = [IO.Directory]::CreateDirectory("$PSScriptRoot\..\lab\machine-$([guid]::NewGuid().ToString('N').Substring(0,8))").FullName
@@ -142,6 +156,14 @@ try {
         Assert-Guest (Test-Path -LiteralPath "$base\1.0.0\PwshPushpin.psd1") 'Original package missing.'
     }
 
+    Add-Type -Path "$PSScriptRoot\InstallerRollback.cs"
+    [PwshPushpin.Tests.InstallerRollback]::Test($candidate.File, $adapter, $false)
+    Test-GuestImage $false
+    if ($previous) {
+        Assert-Guest (Test-Path -LiteralPath "$base\1.0.0\PwshPushpin.psd1") 'Rollback did not restore the original module.'
+    }
+
+    'PASS rolled back install or upgrade without registering a native image.'
     Invoke-GuestMsi /i $candidate Default
     $owned = $candidate
     Test-GuestFiles
@@ -152,6 +174,10 @@ try {
         Test-GuestFiles
         Test-GuestRegistration $controller $false
     }
+
+    [PwshPushpin.Tests.InstallerRollback]::Test($candidate.File, $adapter, $true)
+    Test-GuestFiles
+    'PASS rolled back removal with the installed files and native image intact.'
 
     Set-GuestRegistration $controller $true
     Invoke-GuestMsi /fa $candidate RepairEnabled
@@ -164,6 +190,7 @@ try {
     $registrationName = @(Get-GuestRegistrations)[0].Name
     Invoke-GuestMsi /x $candidate RemoveManual
     $owned = $null
+    Test-GuestImage $false
     Confirm-CleanGuest $directory
 
     $conflict = New-GuestConflict $registrationName
@@ -209,6 +236,7 @@ try {
 
     Invoke-GuestMsi /x $candidate RemoveOptIn
     $owned = $null
+    Test-GuestImage $false
     if ($userOwned) {
         Test-GuestRegistration $userController $true
         & "$PSScriptRoot\..\installer\Uninstall-CurrentUser.ps1"
@@ -260,6 +288,7 @@ try {
     }
 }
 
+Test-GuestImage $false
 Assert-Guest ((Get-TreeFingerprint $PSHOME) -ceq $engineHash) 'Engine files changed during installation tests.'
 "PASS PowerShell unchanged $engineHash"
 'PASS real guest installation, task ownership, repair and uninstall'

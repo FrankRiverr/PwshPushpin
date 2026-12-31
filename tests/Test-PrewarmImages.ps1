@@ -5,7 +5,7 @@ param([string]$ModuleDirectory = "$PSScriptRoot\..\PwshPushpin")
 $ErrorActionPreference = 'Stop'
 $ModuleDirectory = (Get-Item -LiteralPath $ModuleDirectory).FullName
 $dir = Join-Path $ModuleDirectory 'Private\Launcher'
-$hash = (Get-FileHash -LiteralPath "$dir\Pushpin.Controller.exe").Hash
+$controllerHash = (Get-FileHash -LiteralPath "$dir\Pushpin.Controller.exe").Hash
 
 function Get-ImagePattern {
     param([string]$Text)
@@ -13,7 +13,7 @@ function Get-ImagePattern {
     [Text.Encoding]::Latin1.GetString([Text.Encoding]::Unicode.GetBytes($Text))
 }
 
-$pin = Get-ImagePattern $hash
+$pin = Get-ImagePattern $controllerHash
 $endpoint = Get-ImagePattern 'Pushpin.Desktop.'
 $table = Get-Content -LiteralPath "$dir\Templates.json" -Raw | ConvertFrom-Json -AsHashtable
 $layout = @(& "$PSScriptRoot\..\src\Build\Get-LauncherLayout.ps1")
@@ -95,11 +95,22 @@ if ($editor.Version.ToString(3) -cne $module.ModuleVersion) {
     throw 'Editor version drift.'
 }
 
-$artifacts = @('Pushpin.Controller.exe', 'Pushpin.Startup.exe', 'Pushpin.Runtime.dll')
-$artifacts += @($table.Keys | ForEach-Object { "$_.bin" })
-foreach ($name in $artifacts) {
+$release = (Import-PowerShellDataFile -LiteralPath "$PSScriptRoot\..\src\Build\LauncherLayout.psd1").Release
+$launcherVersion = $module.ModuleVersion
+if ($controllerHash -ceq $release.Controller) {
+    if ((Get-FileHash -LiteralPath "$dir\Templates.json").Hash -cne $release.Catalog -or
+        (Get-FileHash -LiteralPath "$dir\Pushpin.Runtime.dll").Hash -cne $release.Runtime) {
+        throw 'The retained controller requires the matching runtime and launcher set.'
+    }
+
+    $launcherVersion = $release.Version
+}
+
+$images = @('Pushpin.Controller.exe', 'Pushpin.Runtime.dll') + @($table.Keys | ForEach-Object { "$_.bin" })
+foreach ($name in $images + 'Pushpin.Startup.exe') {
+    $expectedVersion = if ($name -in $images) { $launcherVersion } else { $module.ModuleVersion }
     $info = [Diagnostics.FileVersionInfo]::GetVersionInfo("$dir\$name")
-    if ($info.FileVersion -cne "$($module.ModuleVersion).0") {
+    if ($info.FileVersion -cne "$expectedVersion.0") {
         throw "File version drift in $name."
     }
 

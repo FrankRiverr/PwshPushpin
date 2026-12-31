@@ -21,6 +21,19 @@ function Confirm-GuestEnvironment {
     }
 }
 
+function Get-GuestNativeImageRoot {
+    $directory = Join-Path $env:ProgramFiles 'PowerShell\Modules\PwshPushpin\'
+    $ngen = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\ngen.exe'
+    $entries = & $ngen display /nologo
+    Assert-Guest (!$LASTEXITCODE) 'Cannot read the x64 .NET Framework native image cache.'
+
+    foreach ($entry in $entries) {
+        if ($entry.Trim().StartsWith($directory, [StringComparison]::OrdinalIgnoreCase)) {
+            $entry.Trim()
+        }
+    }
+}
+
 function Get-GuestRegistrations {
     $scheduler = New-Object -ComObject Schedule.Service
     $scheduler.Connect()

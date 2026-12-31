@@ -484,7 +484,7 @@ PwshPushpin recognizes its own task format and trusted launcher templates for th
 
 ## Runtime and file handling
 
-Every new task uses a Compact Windows x64 launcher with the local .NET Framework 4.8 runtime. The optional Native AOT manager is shared across eligible tasks. The templates are pinned to their own module build. The EXE contains the task, host scripts, snapshot, and PwshPushpin's own `Pushpin.LocalEngine.dll`. Each isolated run starts the recorded local PowerShell executable with `-File` and uses that engine's .NET runtime. A direct run restores state in the task session. A full noninteractive report uses a PowerShell SDK runspace in the child process to collect streams.
+Every new task uses a Compact Windows x64 launcher with the local .NET Framework 4.8 runtime. The optional Native AOT manager is shared across eligible tasks. The module checks the exact launcher and manager builds. The 1.1.1 MSI retains the 1.1.0 controller, runtime DLL and launcher templates as a set. Existing 1.1.0 tasks can still use the manager. The EXE contains the task, host scripts, snapshot, and PwshPushpin's own `Pushpin.LocalEngine.dll`. Each isolated run starts the recorded local PowerShell executable with `-File` and uses that engine's .NET runtime. A direct run restores state in the task session. A full noninteractive report uses a PowerShell SDK runspace in the child process to collect streams.
 
 `Get-Starter` exposes the following storage and startup details.
 
@@ -495,6 +495,10 @@ Every new task uses a Compact Windows x64 launcher with the local .NET Framework
 The launcher creates a temporary directory for the current account and removes its own known files on completion. A forced shutdown can leave files behind. Files created by the task are never recursively cleaned up. The system's script execution policy still applies. `$PSScriptRoot` and `$PSCommandPath` refer to temporary task files. Resolve persistent relative paths from the saved working directory.
 
 Windows DPAPI protects the process environment and captured data values for the creating user. Command and function text remain readable. Keep tasks, complete reports, and history private. Only run trusted files. The MSI and generated tasks are unsigned. Template checks and DPAPI do not establish publisher identity. Compatibility with tasks signed after creation has not been verified.
+
+The machine installer uses the x64 .NET Framework Native Image Generator (NGen) on its own setup adapter. The adapter and the Compact launchers use common framework libraries. Windows can reuse their native images across tasks, even with the prewarm manager off. Setup waits for this step. If it fails, tasks can still run using the regular .NET runtime. Repairing the MSI retries the step.
+
+The current-user installer skips NGen. Creating, editing and running a task never registers its EXE with NGen.
 
 ## Troubleshoot installation
 
@@ -510,7 +514,7 @@ Get-Module PwshPushpin | Select-Object Version, Path
 To select the MSI copy, import its manifest in a new `pwsh -NoProfile` window. Use a fresh process when switching builds because runtime assemblies can stay loaded.
 
 ```powershell
-$manifest = Join-Path $env:ProgramFiles 'PowerShell\Modules\PwshPushpin\1.1.0\PwshPushpin.psd1'
+$manifest = Join-Path $env:ProgramFiles 'PowerShell\Modules\PwshPushpin\1.1.1\PwshPushpin.psd1'
 Import-Module -Name $manifest
 Get-Module PwshPushpin | Select-Object Version, Path
 ```
@@ -530,8 +534,8 @@ If the missing path is deep inside `TEMP`, try a shorter writable temporary dire
 
 Confirm the module path, then close sessions using that copy. Saved task EXEs stay in place. Stop the manager and close any attached terminals before removing this copy. Removal waits for active commands and can ask you to retry. User-created configuration files are preserved.
 
-- **Built from source** — In a fresh `pwsh -NoProfile` session at the matching source root, preview removal with `.\installer\Uninstall-CurrentUser.ps1 -WhatIf`. Run it again without `-WhatIf` to remove the matching current-user version. Use `-Version 1.1.0` to select that version explicitly. If the directory contains unexpected files, the uninstaller stops before removing anything.
-- **MSI** — Remove PwshPushpin from **Settings > Apps > Installed apps**. Windows Installer removes the installed files and the matching machine-installation logon tasks.
+- **Built from source** — In a fresh `pwsh -NoProfile` session at the matching source root, preview removal with `.\installer\Uninstall-CurrentUser.ps1 -WhatIf`. Run it again without `-WhatIf` to remove the matching current-user version. Use `-Version 1.1.1` to select that version explicitly. If the directory contains unexpected files, the uninstaller stops before removing anything.
+- **MSI** — Remove PwshPushpin from **Settings > Apps > Installed apps**. Windows Installer removes the installed files and matching logon tasks. It asks NGen to unregister the setup adapter for that version. Windows manages shared dependencies that other applications still need.
 
 A source install records which module directories it created in `.source-directories`. Removal keeps pre-existing folders and removes only verified, empty directories after the last version is gone. An older installation without a record can leave empty directories. Windows keeps its own installation history.
 

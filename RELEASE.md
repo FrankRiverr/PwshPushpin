@@ -1,6 +1,6 @@
 # Building and releasing PwshPushpin
 
-The Windows x64 installer, module, and editor use the version from [the module manifest](PwshPushpin/PwshPushpin.psd1). Use a disposable Windows guest for installation tests.
+The Windows x64 installer, setup adapter, module and editor use the version from [the module manifest](PwshPushpin/PwshPushpin.psd1). A servicing release can keep an earlier launcher set with its matching runtime DLL. Use a disposable Windows guest for installation tests.
 
 Run the commands from the root of a clean checkout in x64 `pwsh`. Stop on any nonzero exit code.
 
@@ -35,7 +35,18 @@ The build produces only Compact task launchers. Native AOT is used for the share
 pwsh -NoProfile -File .\tests\Run.ps1 -Suite CurrentUser
 ```
 
-Rebuilding the manager, bridge or launchers can change their identities. Review the [runtime identity](#task-format-and-runtime-identity) before releasing new templates.
+### Retain the released launcher set for a servicing build
+
+A prewarmed task pins the exact controller binary. A new controller build changes its identity and existing EXEs fall back to ordinary startup. For the 1.1.1 release, keep the 1.1.0 controller, runtime DLL, catalog and eight launchers together. The EXEs and runtime DLL embed the same scripts and local engine. Build the editor as above. Use this invocation of `Build.ps1` in place of the full build, with a trusted 1.1.0 module directory from the release build or the extracted 1.1.0 MSI.
+
+```powershell
+pwsh -NoProfile -File .\Build.ps1 -LauncherModule ..\PwshPushpin-1.1.0\PwshPushpin
+.\tests\Test-PrewarmImages.ps1
+```
+
+The build checks the controller, runtime DLL and template catalog against the release hashes in [LauncherLayout.psd1](src/Build/LauncherLayout.psd1), then verifies every template against that catalog. It rebuilds the setup adapter. Use this path only for updates that leave the task runtime unchanged. No previous installation is required on the target PC. For independent builds, omit `-LauncherModule` and keep the matching build for your tasks.
+
+Review the [runtime identity](#task-format-and-runtime-identity) before releasing new templates.
 
 ## Check the source
 
@@ -67,7 +78,7 @@ The builder stages the module in a fresh directory and records a digest of its s
 Keep the checksum beside the MSI. Use a machine with Windows console support for the pseudoterminal tests.
 
 ```powershell
-$msi = '.\dist\windows\PwshPushpin-1.1.0-win-x64.msi'
+$msi = '.\dist\windows\PwshPushpin-1.1.1-win-x64.msi'
 pwsh -NoProfile -File .\Test-Release.ps1 -Msi $msi
 ```
 
@@ -116,7 +127,17 @@ Run the `Decorator`, `Batch` and `Trials` suites to check task integrity and edi
 
 Windows Installer manages the machine-wide files. The source scripts manage one current-user version at a time. Both offer per-user logon registration and default to off. The machine package checks opt-in task ownership before installation, requests registration at commit, preserves existing choices on repair, migrates owned registrations on upgrade and removes them on final uninstall. Stop requests drain active sessions. Keep at least one guest with a normal interactive user available for the prewarm tests.
 
-Use `tests\Stage-Guest.ps1 -Msi $msi -PreviousMsi $previous -ReferenceModule $reference` on the build host. Supply the published 1.0.0 MSI and module. Keep each checksum beside its installer. When an earlier MSI with logon support is available, pass it with `-MigrationMsi` to test registration migration.
+### Framework precompilation
+
+The all-users MSI runs a synchronous, best-effort [NGen](https://learn.microsoft.com/en-us/dotnet/framework/tools/ngen-exe-native-image-generator) step after the other commit actions. It registers just the verified, versioned `Pushpin.Startup.exe` with the x64 Framework runtime. Its dependencies include the XML and core libraries used by Compact launchers. NGen maintains their shared native images. The MSI never queues a machine-wide update, registers individual framework libraries, or scans user tasks.
+
+Repair retries the same registration. On removal, including replacement during a major upgrade, the MSI unregisters that version's full path. A rolled-back transaction skips both commit actions. The source installer and logon manager never run this step. A failure leaves ordinary JIT execution available. Inspect the verbose MSI log for `PrepareNativeImage` and `RemoveNativeImage` when diagnosing a machine with a slow first launch.
+
+### Guest verification
+
+Use `tests\Stage-Guest.ps1 -Msi $msi -PreviousMsi $previous -ReferenceModule $reference` on the build host. Supply the published 1.0.0 MSI and module. Keep each checksum beside its installer. Pass the 1.1.0 MSI with `-MigrationMsi` to test registration migration.
+
+The machine suite uses the Windows Installer transaction API to exercise rollback after real file changes. Check the x64 NGen registration after install, repair, rollback and removal. The uninstall audit compares product roots again after restarting. For the servicing comparison, install the 1.1.0 MSI and run `.\tests\GuestConversion.ps1 -ExpectedComputer $name -Phase RecordCompact` on the standard desktop. Upgrade to the 1.1.1 MSI without enabling logon startup. Use a fresh `pwsh -NoProfile` under the same user to run the same command with `-Phase VerifyCompact`. Uninstall the new MSI. Check `lab\servicing\conversion.csv` for paired Light/Result completion times, reserved workers and exit codes. The two phases verify the same files across the upgrade, including exact recovery of the original bases. Record whether the machine already had native images for shared dependencies.
 
 Reserve a clean x64 Hyper-V guest with PowerShell 7 and Windows PowerShell available. On a new guest, allow first-boot time synchronization to settle before installing prerequisites. Record the guest clock and engine file hashes so that an unexpected change during installation or rollback is visible. Transfer only the staged directory. Compare the verifier script with the host copy and run `.\tests\Test-GuestFixture.ps1 -ManifestSHA256 $hash` before creating any test files there. Use the manifest digest recorded on the build host.
 

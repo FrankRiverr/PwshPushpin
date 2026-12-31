@@ -7,7 +7,7 @@ namespace PwshPushpin.Registration {
         private static int Main(string[] args) {
             try {
                 if (args.Length == 0) {
-                    throw new ArgumentException("Specify a logon registration operation.");
+                    throw new ArgumentException("Specify a setup operation.");
                 }
 
                 using (var identity = WindowsIdentity.GetCurrent()) {
@@ -52,13 +52,17 @@ namespace PwshPushpin.Registration {
                     return 0;
                 }
             } catch (Exception ex) {
-                Console.Error.WriteLine("Pushpin logon registration failed. " + ex.GetBaseException().Message);
+                Console.Error.WriteLine("Pushpin setup failed. " + ex.GetBaseException().Message);
                 return 1;
             }
         }
 
         private static int Installer(Installation location, string[] args) {
             switch (args[1]) {
+                case "install-image":
+                    return new NativeImage(location).Install();
+                case "remove-image":
+                    return new NativeImage(location).Remove();
                 case "drain":
                     Maintenance.Drain(location);
                     break;

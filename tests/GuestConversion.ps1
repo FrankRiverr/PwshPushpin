@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$ExpectedComputer,
-    [Parameter(Mandatory)][ValidateSet('RecordOld', 'Migrate', 'WithoutModule', 'ReinstallOld')][string]$Phase
+    [Parameter(Mandatory)][ValidateSet('RecordOld', 'Migrate', 'WithoutModule', 'ReinstallOld', 'RecordCompact', 'VerifyCompact')][string]$Phase
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,7 +10,13 @@ $ErrorActionPreference = 'Stop'
 Confirm-GuestEnvironment $ExpectedComputer $false
 $repo = Split-Path -Parent $PSScriptRoot
 $base = Join-Path $env:ProgramFiles 'PowerShell\Modules\PwshPushpin'
-$data = Join-Path $repo 'lab\conversion'
+$servicing = $Phase -in 'RecordCompact', 'VerifyCompact'
+$data = if ($servicing) {
+    Join-Path $repo 'lab\servicing'
+} else {
+    Join-Path $repo 'lab\conversion'
+}
+
 $catalog = Join-Path $data 'examples.json'
 $ledger = Join-Path $data 'runs.txt'
 $results = Join-Path $data 'conversion.csv'
@@ -186,31 +192,97 @@ function New-ReleaseExamples {
     }
 }
 
+function Test-ClientPool {
+    param([switch]$Legacy)
+
+    $owner = $null
+    try {
+        $rows = & $ctl start both 300 "$PSHOME\pwsh.exe" | ConvertFrom-Csv
+        Assert-Guest (!$LASTEXITCODE -and $rows.Count -eq 2) 'Failed to start the default pool.'
+        $owner = [Diagnostics.Process]::GetProcessById([int]$rows[0].Controller)
+        Assert-Guest ($owner.MainModule.FileName -eq $ctl) 'The manager belongs to another installation.'
+        foreach ($case in $cases) {
+            Test-SavedRun $case '' -Pool
+            Test-SavedRun $case '-warm' -Pool -Hit
+            if ($Legacy) {
+                Test-SavedRun $case '-plain' -Pool
+                Test-SavedRun $case '-current' -Pool
+            }
+        }
+
+        'PASS all eight prewarm clients used the advertised worker. Ordinary launches left it available.'
+        if ($Legacy) {
+            foreach ($case in $cases | Where-Object Mode -eq 'Command') {
+                Test-ExplorerConversion $case
+            }
+        }
+
+        foreach ($case in $cases | Where-Object Name -like '*-Light-Result') {
+            foreach ($round in 1..8) {
+                if ($round % 2) {
+                    Test-SavedRun $case '' -Pool -Timed
+                }
+
+                Test-SavedRun $case '-warm' -Pool -Hit -Timed
+                if (!($round % 2)) {
+                    Test-SavedRun $case '' -Pool -Timed
+                }
+            }
+        }
+    } finally {
+        if ($owner) {
+            $null = & $ctl stop
+            Assert-Guest ($owner.WaitForExit(18000)) 'The test manager did not drain.'
+            $owner.Dispose()
+        }
+    }
+
+    'PASS eight paired completion samples per engine, including PID, payload and exit-code checks.'
+}
+
 . "$PSScriptRoot\GuestConversionChecks.ps1"
 
 if ($Phase -eq 'WithoutModule') {
     Confirm-CleanGuest $base
 } else {
-    $manifest = if ($Phase -eq 'Migrate') { 'PwshPushpin' } else { 'reference' }
-    $release = Import-PowerShellDataFile -LiteralPath "$PSScriptRoot\..\$manifest\PwshPushpin.psd1"
-    $expected = [version]$release.ModuleVersion
+    if ($Phase -eq 'RecordCompact') {
+        $layout = Import-PowerShellDataFile -LiteralPath "$repo\src\Build\LauncherLayout.psd1"
+        $expected = [version]$layout.Release.Version
+    } else {
+        $manifest = if ($Phase -in 'Migrate', 'VerifyCompact') { 'PwshPushpin' } else { 'reference' }
+        $release = Import-PowerShellDataFile -LiteralPath "$repo\$manifest\PwshPushpin.psd1"
+        $expected = [version]$release.ModuleVersion
+    }
+
     $null = Get-Starter -Help
     $module = Get-Module PwshPushpin
     Assert-Guest ($module.Version -eq $expected -and $module.ModuleBase -eq "$base\$expected") "Wrong module for $Phase. $($module.ModuleBase)"
     Assert-Guest (@(Get-GuestRegistrations).Count -eq 0) 'Unexpected registration.'
 }
 
-if ($Phase -eq 'RecordOld') {
+if ($Phase -in 'RecordOld', 'RecordCompact') {
     Assert-Guest (![IO.Directory]::Exists($data)) 'Use a new fixture.'
     $null = [IO.Directory]::CreateDirectory($data)
     [IO.File]::WriteAllText($ledger, '')
     $cases = @(New-ReleaseExamples)
-    Assert-Guest ($cases.Count -eq 8 -and 'Container' -in $cases.Storage -and 'Resource' -in $cases.Storage) 'Missing storage coverage.'
-    foreach ($key in $policies.Keys) {
-        $options = $policies[$key]
-        $null = New-Starter {
-            [IO.File]::AppendAllText($env:PUSHPIN_CONVERSION_LEDGER, 'unexpected')
-        } -Snapshot Light -OutputFile "$data\$key.exe" @options
+    if ($servicing) {
+        Assert-Guest ($cases.Count -eq 8) 'Missing servicing examples.'
+        foreach ($case in $cases) {
+            $path = "$data\$($case.Name)"
+            $warm = Set-Starter "$path.exe" -Prewarm -OutputFile "$path-warm.exe"
+            $hash = (Get-FileHash -LiteralPath $warm.FullName).Hash
+            $case | Add-Member -NotePropertyName PrewarmHash -NotePropertyValue $hash
+        }
+
+        $cases | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $catalog -Encoding utf8
+    } else {
+        Assert-Guest ($cases.Count -eq 8 -and 'Container' -in $cases.Storage -and 'Resource' -in $cases.Storage) 'Missing storage coverage.'
+        foreach ($key in $policies.Keys) {
+            $options = $policies[$key]
+            $null = New-Starter {
+                [IO.File]::AppendAllText($env:PUSHPIN_CONVERSION_LEDGER, 'unexpected')
+            } -Snapshot Light -OutputFile "$data\$key.exe" @options
+        }
     }
 
     Assert-Guest (![IO.File]::ReadAllText($ledger)) 'Recording ran a command.'
@@ -227,6 +299,26 @@ $global:ConversionLeft = $global:ConversionRight = @{ Count = -1 }
 $global:ConversionPayload = 'changed'
 
 switch ($Phase) {
+    { $servicing } {
+        $ctl = Get-Starter -Manager
+        Test-GuestRegistration $ctl $false
+        $prior = [IO.File]::ReadAllText($ledger)
+        foreach ($case in $cases) {
+            $path = "$data\$($case.Name)"
+            $info = Get-Starter "$path-warm.exe"
+            Assert-Guest ($info.Prewarm -and $info.TaskId -ceq $case.ScriptId -and $info.BaseDigest -ceq $case.Hash -and
+                (Get-FileHash -LiteralPath "$path.exe").Hash -ceq $case.Hash -and
+                (Get-FileHash -LiteralPath "$path-warm.exe").Hash -ceq $case.PrewarmHash) "Changed task $path."
+
+            if ($Phase -eq 'VerifyCompact') {
+                $restored = Set-Starter "$path-warm.exe" -Prewarm:$false -OutputFile "$path-restored.exe"
+                Assert-Guest ((Get-FileHash -LiteralPath $restored.FullName).Hash -ceq $case.Hash) 'The original base changed.'
+            }
+        }
+
+        Assert-Guest ([IO.File]::ReadAllText($ledger) -ceq $prior) 'Reading or editing launched a task.'
+        Test-ClientPool
+    }
     'RecordOld' {
         foreach ($case in $cases) {
             Test-SavedRun $case ''
@@ -254,45 +346,7 @@ switch ($Phase) {
         Test-Replacement $cases[0]
         Test-Policies
         Assert-Guest ([IO.File]::ReadAllText($ledger) -ceq $prior) 'Editing triggered task execution.'
-        $owner = $null
-        try {
-            $rows = & $ctl start both 300 "$PSHOME\pwsh.exe" | ConvertFrom-Csv
-            Assert-Guest (!$LASTEXITCODE -and $rows.Count -eq 2) 'Failed to start the default pool.'
-            $owner = [Diagnostics.Process]::GetProcessById([int]$rows[0].Controller)
-            Assert-Guest ($owner.MainModule.FileName -eq $ctl) 'The manager belongs to another installation.'
-            foreach ($case in $cases) {
-                Test-SavedRun $case '' -Pool
-                Test-SavedRun $case '-warm' -Pool -Hit
-                Test-SavedRun $case '-plain' -Pool
-                Test-SavedRun $case '-current' -Pool
-            }
-
-            'PASS all eight clients used the advertised worker. All 24 ordinary launches left it available.'
-            foreach ($case in $cases | Where-Object Mode -eq 'Command') {
-                Test-ExplorerConversion $case
-            }
-
-            foreach ($case in $cases | Where-Object Name -like '*-Light-Result') {
-                foreach ($round in 1..8) {
-                    if ($round % 2) {
-                        Test-SavedRun $case '' -Pool -Timed
-                    }
-
-                    Test-SavedRun $case '-warm' -Pool -Hit -Timed
-                    if (!($round % 2)) {
-                        Test-SavedRun $case '' -Pool -Timed
-                    }
-                }
-            }
-        } finally {
-            if ($owner) {
-                $null = & $ctl stop
-                Assert-Guest ($owner.WaitForExit(18000)) 'The test manager did not drain.'
-                $owner.Dispose()
-            }
-        }
-
-        'PASS eight paired completion samples per engine, including PID, payload and exit-code checks.'
+        Test-ClientPool -Legacy
     }
     'WithoutModule' {
         foreach ($case in $cases) {

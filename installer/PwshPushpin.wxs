@@ -23,23 +23,29 @@
     <Launch Condition="NOT PUSHPIN_PREWARM OR PUSHPIN_PREWARM = &quot;1&quot; OR PUSHPIN_PREWARM = &quot;0&quot;"
             Message="Set PUSHPIN_PREWARM to 1 to register at logon or 0 to skip registration." />
     <Launch Condition="NOT RollbackDisabled OR ACTION = &quot;ADMIN&quot;" Message="Enable Windows Installer rollback before installing or removing PwshPushpin." />
-    <Binary Id="PushpinLoginTool" SourceFile="$(var.RegistrationExe)" />
-    <CustomAction Id="CheckPushpinLogin" BinaryRef="PushpinLoginTool" ExeCommand="check-login &quot;[UserSID]&quot;"
+    <Binary Id="PushpinSetupTool" SourceFile="$(var.RegistrationExe)" />
+    <CustomAction Id="CheckPushpinLogin" BinaryRef="PushpinSetupTool" ExeCommand="check-login &quot;[UserSID]&quot;"
                   Execute="immediate" Return="check" />
-    <CustomAction Id="DrainPushpin" BinaryRef="PushpinLoginTool" ExeCommand="msi drain"
+    <CustomAction Id="DrainPushpin" BinaryRef="PushpinSetupTool" ExeCommand="msi drain"
                   Execute="deferred" Impersonate="no" Return="check" />
-    <CustomAction Id="RegisterPushpin" BinaryRef="PushpinLoginTool" ExeCommand="msi install &quot;[UserSID]&quot;"
+    <CustomAction Id="RegisterPushpin" BinaryRef="PushpinSetupTool" ExeCommand="msi install &quot;[UserSID]&quot;"
                   Execute="commit" Impersonate="no" Return="check" />
-    <CustomAction Id="MigratePushpin" BinaryRef="PushpinLoginTool" ExeCommand="msi install"
+    <CustomAction Id="MigratePushpin" BinaryRef="PushpinSetupTool" ExeCommand="msi install"
                   Execute="commit" Impersonate="no" Return="check" />
-    <CustomAction Id="RemovePushpin" BinaryRef="PushpinLoginTool" ExeCommand="msi remove"
+    <CustomAction Id="RemovePushpin" BinaryRef="PushpinSetupTool" ExeCommand="msi remove"
                   Execute="commit" Impersonate="no" Return="check" />
+    <CustomAction Id="PrepareNativeImage" BinaryRef="PushpinSetupTool" ExeCommand="msi install-image"
+                  Execute="commit" Impersonate="no" Return="ignore" />
+    <CustomAction Id="RemoveNativeImage" BinaryRef="PushpinSetupTool" ExeCommand="msi remove-image"
+                  Execute="commit" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="CheckPushpinLogin" Before="InstallInitialize" Condition="NOT Installed AND PUSHPIN_PREWARM = &quot;1&quot;" />
       <Custom Action="DrainPushpin" Before="RemoveFiles" Condition="Installed AND (REMOVE = &quot;ALL&quot; OR REINSTALL)" />
       <Custom Action="RegisterPushpin" After="InstallFiles" Condition="NOT Installed AND PUSHPIN_PREWARM = &quot;1&quot;" />
       <Custom Action="MigratePushpin" After="RegisterPushpin" Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND NOT (PUSHPIN_PREWARM = &quot;1&quot;)" />
       <Custom Action="RemovePushpin" After="MigratePushpin" Condition="REMOVE = &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="PrepareNativeImage" After="RemovePushpin" Condition="NOT (REMOVE = &quot;ALL&quot;) AND (NOT Installed OR REINSTALL)" />
+      <Custom Action="RemoveNativeImage" After="PrepareNativeImage" Condition="REMOVE = &quot;ALL&quot;" />
     </InstallExecuteSequence>
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="POWERSHELLDIR" Name="PowerShell">
@@ -55,6 +61,8 @@
     </Feature>
     <UIRef Id="WixUI_Common" />
     <UI>
+      <ProgressText Action="PrepareNativeImage" Message="Preparing .NET Framework startup code" />
+      <ProgressText Action="RemoveNativeImage" Message="Removing the PwshPushpin native image registration" />
       <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="8" />
       <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12" />
       <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes" />
@@ -80,7 +88,7 @@
         <Control Id="Location" Type="Text" X="18" Y="82" Width="345" Height="30" Text="Destination: [INSTALLFOLDER]" />
         <Control Id="Note" Type="Text" X="18" Y="110" Width="345" Height="31" Text="Close PowerShell before upgrading. Current-user modules and profiles are left in place. Upgrades keep existing logon registrations." />
         <Control Id="Prewarm" Type="CheckBox" X="18" Y="145" Width="345" Height="18" Property="PUSHPIN_PREWARM" CheckBoxValue="1" Text="&amp;Start the prewarm manager at logon for the current user" />
-        <Control Id="Help" Type="Text" X="18" Y="171" Width="345" Height="16" Text="After installation, open a new pwsh and run New-Starter -Help." />
+        <Control Id="Help" Type="Text" X="18" Y="165" Width="345" Height="27" Text="Setup prepares shared .NET Framework code for faster task startup. After installation, open a new pwsh and run New-Starter -Help." />
         <Control Id="Rule" Type="Line" X="0" Y="194" Width="380" Height="1" />
         <Control Id="Install" Type="PushButton" X="211" Y="205" Width="74" Height="23" Default="yes" ElevationShield="yes" Text="&amp;Install">
           <Publish Event="EndDialog" Value="Return" />

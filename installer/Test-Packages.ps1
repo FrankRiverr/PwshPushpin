@@ -95,7 +95,7 @@ function Test-InstallerProperties {
     $digest
 }
 
-function Test-InstallerRegistration {
+function Test-InstallerActions {
     param($Database)
 
     $checkboxes = Read-Table $Database 'SELECT `Property`, `Value` FROM `CheckBox`' 2
@@ -107,11 +107,13 @@ function Test-InstallerRegistration {
 
     $actions = @(Read-Table $Database 'SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction`' 4)
     $expected = @(
-        'CheckPushpinLogin|2|PushpinLoginTool|check-login "[UserSID]"'
-        'DrainPushpin|3074|PushpinLoginTool|msi drain'
-        'RegisterPushpin|3586|PushpinLoginTool|msi install "[UserSID]"'
-        'MigratePushpin|3586|PushpinLoginTool|msi install'
-        'RemovePushpin|3586|PushpinLoginTool|msi remove'
+        'CheckPushpinLogin|2|PushpinSetupTool|check-login "[UserSID]"'
+        'DrainPushpin|3074|PushpinSetupTool|msi drain'
+        'RegisterPushpin|3586|PushpinSetupTool|msi install "[UserSID]"'
+        'MigratePushpin|3586|PushpinSetupTool|msi install'
+        'RemovePushpin|3586|PushpinSetupTool|msi remove'
+        'PrepareNativeImage|3650|PushpinSetupTool|msi install-image'
+        'RemoveNativeImage|3650|PushpinSetupTool|msi remove-image'
     )
     if (Compare-Object $expected $actions -CaseSensitive) {
         throw "Unexpected installer actions. $($actions -join ', ')"
@@ -124,6 +126,8 @@ function Test-InstallerRegistration {
         'RegisterPushpin|NOT Installed AND PUSHPIN_PREWARM = "1"'
         'MigratePushpin|NOT Installed AND WIX_UPGRADE_DETECTED AND NOT (PUSHPIN_PREWARM = "1")'
         'RemovePushpin|REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE'
+        'PrepareNativeImage|NOT (REMOVE = "ALL") AND (NOT Installed OR REINSTALL)'
+        'RemoveNativeImage|REMOVE = "ALL"'
     )) {
         if ($rule -cnotin $lifecycle) {
             throw "Invalid installer condition. Expected $rule."
@@ -133,6 +137,13 @@ function Test-InstallerRegistration {
 
 function Test-InstallerDialogs {
     param($Database)
+
+    $messages = Read-Table $Database 'SELECT `Action`, `Description` FROM `ActionText`' 2
+    foreach ($action in 'PrepareNativeImage', 'RemoveNativeImage') {
+        if (!($messages -match "^$action\|\S")) {
+            throw "Missing progress text for $action."
+        }
+    }
 
     $dialogs = Read-Table $Database 'SELECT `Dialog` FROM `Dialog`' 1
     foreach ($id in 'ConfirmPushpin', 'ProgressDlg', 'ExitDialog', 'MaintenanceWelcomeDlg', 'MaintenanceTypeDlg') {
@@ -172,7 +183,7 @@ function Test-InstallerUpgrade {
     $seq = Read-Table $Database 'SELECT `Action` FROM `InstallExecuteSequence` ORDER BY `Sequence`' 1
     $order = -1
 
-    foreach ($action in 'FindRelatedProducts', 'AppSearch', 'LaunchConditions', 'CheckPushpinLogin', 'InstallInitialize', 'RemoveExistingProducts', 'DrainPushpin', 'RemoveFiles', 'InstallFiles', 'RegisterPushpin', 'MigratePushpin', 'RemovePushpin', 'InstallFinalize') {
+    foreach ($action in 'FindRelatedProducts', 'AppSearch', 'LaunchConditions', 'CheckPushpinLogin', 'InstallInitialize', 'RemoveExistingProducts', 'DrainPushpin', 'RemoveFiles', 'InstallFiles', 'RegisterPushpin', 'MigratePushpin', 'RemovePushpin', 'PrepareNativeImage', 'RemoveNativeImage', 'InstallFinalize') {
         $next = [array]::IndexOf($seq, $action)
         if ($next -le $order) {
             throw "Missing or out-of-order action $action."
@@ -207,7 +218,7 @@ function Test-Database {
     try {
         $database = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($Path, [int]0))
         $digest = Test-InstallerProperties $database $Package $family $ExpectedDigest
-        Test-InstallerRegistration $database
+        Test-InstallerActions $database
         Test-InstallerDialogs $database
         Test-InstallerUpgrade $database $Package $family
         Test-InstallerComponents $database $Package
@@ -219,7 +230,7 @@ function Test-Database {
         $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($installer)
     }
 
-    Write-Host 'PASS MSI dialogs, pre-transaction logon check, opt-in actions, x64 components, versions and upgrade rules.'
+    Write-Host 'PASS MSI dialogs, logon registration, native image actions, x64 components, versions and upgrade rules.'
     $digest
 }
 

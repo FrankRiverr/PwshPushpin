@@ -15,7 +15,7 @@ Every new task uses a Compact x64 launcher and the local [.NET Framework 4.8 run
 Download the Windows x64 MSI and its matching `.sha256` file from the same [GitHub release](https://github.com/FrankRiverr/PwshPushpin/releases). The MSI is unsigned. Confirm the source before checking the file. To build the installer locally, follow the [release guide](RELEASE.md#build-the-installer).
 
 ```powershell
-$package = '.\PwshPushpin-1.1.0-win-x64.msi'
+$package = '.\PwshPushpin-1.1.1-win-x64.msi'
 $digest = Get-Content -LiteralPath "$package.sha256" -Raw -ErrorAction Stop
 $expected = ($digest.Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $package -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) {
@@ -23,7 +23,9 @@ if ((Get-FileHash -LiteralPath $package -Algorithm SHA256 -ErrorAction Stop).Has
 }
 ```
 
-Double-click the verified MSI, review the destination, and choose **Install**. Setup requires administrator approval and installs to `%ProgramFiles%\PowerShell\Modules\PwshPushpin\1.1.0`. Leave **Start the prewarm manager at logon** unchecked for the default installation or check it for the installing user. When logon startup is selected, setup checks for conflicting tasks before starting the installation transaction. To uninstall, open **Settings > Apps > Installed apps**.
+Double-click the verified MSI, review the destination, and choose **Install**. Setup requires administrator approval and installs to `%ProgramFiles%\PowerShell\Modules\PwshPushpin\1.1.1`. Leave **Start the prewarm manager at logon** unchecked for the default installation or check it for the installing user. When logon startup is selected, setup checks for conflicting tasks before starting the installation transaction.
+
+The MSI also asks .NET Framework to precompile shared startup code. This can add time to setup. Both ordinary and prewarmed tasks can benefit. The manager can stay off. To uninstall, open **Settings > Apps > Installed apps**.
 
 ### Build from source for the current user
 
@@ -34,7 +36,7 @@ Double-click the verified MSI, review the destination, and choose **Install**. S
 .\installer\Install-CurrentUser.ps1
 ```
 
-Add `-Prewarm` to the install command to register the manager at logon. The script uses `PowerShell\Modules\PwshPushpin\1.1.0` under your Windows Documents folder, even when redirected. It needs no administrator rights and stops if that version already exists. Keep the matching checkout for [current-user removal](PwshPushpin/GUIDELINES.md#uninstall).
+Add `-Prewarm` to the install command to register the manager at logon. The script uses `PowerShell\Modules\PwshPushpin\1.1.1` under your Windows Documents folder, even when redirected. It needs no administrator rights, skips machine-wide precompilation and stops if that version already exists. Keep the matching checkout for [current-user removal](PwshPushpin/GUIDELINES.md#uninstall).
 
 ### Verify installation
 

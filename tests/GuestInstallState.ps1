@@ -209,6 +209,7 @@ function Save-InstallState {
     Add-GuestShellState $state $Machine.IsPresent
     if ($Machine) {
         Add-GuestInstallerState $state $Msi
+        $state['NativeImage.Roots'] = @(Get-GuestNativeImageRoot) -join '|'
     }
 
     $state | ConvertTo-Json | Set-Content -LiteralPath "$audit\$Name.json" -Encoding utf8
@@ -239,6 +240,8 @@ function Test-InstalledFootprint {
     Assert-Guest ($active['Scheduler.Count'] -ge 1 -and $active['Processes.Managers'] -eq 1 -and
         $active['Shell.Discoverable'] -ge 1 -and $active['Processes.Workers'] -ge 1) 'The live controls were missing.'
     if ($Machine) {
+        $adapter = Join-Path $systemRoot "$($release.Version)\Private\Launcher\Pushpin.Startup.exe"
+        Assert-Guest ($active['NativeImage.Roots'] -eq $adapter) 'Missing or unexpected x64 native image registration.'
         Assert-Guest ($active['MSI.ProductState'] -eq 5 -and $active['MSI.Uninstall'] -and $active['MSI.Product'] -and
             $active['MSI.UserData'] -and $active['MSI.CachedName'] -and
             $active['MSI.ComponentOwners'] -eq @(Get-PushpinFileList).Count -and
