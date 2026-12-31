@@ -1,0 +1,63 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+
+namespace PwshPushpin.Runtime {
+    internal sealed class PoolRegistry : IDisposable {
+        private readonly List<DesktopPool> pools = new();
+        private readonly int idle;
+
+        internal PoolRegistry(ServiceOptions options) {
+            idle = options.IdleSeconds;
+            try {
+                var scheduling = new PreparationQueue();
+                DispatchReader reader = null;
+                foreach (var spec in options.Pools) {
+                    var dispatcher = spec.Terminal ? null : (reader ??= new DispatchReader());
+                    pools.Add(new DesktopPool(spec, scheduling, dispatcher));
+                }
+            } catch {
+                Dispose();
+                throw;
+            }
+        }
+
+        internal bool Idle {
+            get {
+                if (idle == 0) {
+                    return false;
+                }
+
+                long now = Stopwatch.GetTimestamp();
+                foreach (var pool in pools) {
+                    if (!pool.IsIdle(now, idle)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        }
+
+        internal string Status() {
+            var response = new PoolReport();
+            foreach (var pool in pools) {
+                pool.AppendStatus(response, idle);
+            }
+
+            return response.ToString();
+        }
+
+        public void Dispose() {
+            foreach (var pool in pools) {
+                pool.Dispose();
+            }
+
+            foreach (var pool in pools) {
+                pool.Drain();
+            }
+
+            pools.Clear();
+        }
+    }
+}

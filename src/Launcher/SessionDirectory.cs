@@ -7,7 +7,15 @@ using System.Text.RegularExpressions;
 
 namespace PwshPushpin.Runtime {
     internal sealed class SessionDirectory : IDisposable {
-        internal readonly string Root = NewSession();
+        internal const string Prefix = "PwshPushpin-";
+        internal readonly string Root;
+
+        private readonly IRunnerFiles files;
+
+        internal SessionDirectory(string temporaryRoot = null, IRunnerFiles runners = null) {
+            files = runners ?? ManifestRunnerFiles.Instance;
+            Root = NewSession(temporaryRoot ?? Path.GetTempPath());
+        }
 
         internal string ReportPath {
             get {
@@ -16,31 +24,52 @@ namespace PwshPushpin.Runtime {
         }
 
         private static readonly Encoding Utf8 = new UTF8Encoding(true, true);
+        internal static bool OwnsFile(string name) {
+            return Array.IndexOf(Files, name) >= 0;
+        }
+
         private static readonly string[] Files = {
             "Session.dat", "Report.tmp", "Report.dat", "Task.ps1", "Functions.ps1",
-            "Run.ps1", "Debug.ps1", "Execute.ps1", "Shell.pid", "Pushpin.LocalEngine.dll"
+            "Run.ps1", "Debug.ps1", "Execute.ps1", "Shell.pid", "Pushpin.LocalEngine.dll", "Wait.ps1", "Preset.ps1"
         };
 
-        private static string NewSession() {
-            string root = Path.Combine(Path.GetTempPath(), "PwshPushpin-" + Guid.NewGuid().ToString("N"));
+        private static string NewSession(string temporaryRoot) {
+            string root = Path.Combine(temporaryRoot, Prefix + Guid.NewGuid().ToString("N"));
             if (Directory.Exists(root)) {
                 throw new IOException("Unexpected existing task directory.");
             }
 
-            var identity = WindowsIdentity.GetCurrent().User;
             var security = new DirectorySecurity();
             security.SetAccessRuleProtection(true, false);
-            security.AddAccessRule(new FileSystemAccessRule(identity, FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                PropagationFlags.None, AccessControlType.Allow));
+            using (var identity = WindowsIdentity.GetCurrent()) {
+                security.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.FullControl,
+                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                    PropagationFlags.None, AccessControlType.Allow));
+            }
 
             WindowsConsole.CreateDirectory(root, security.GetSecurityDescriptorBinaryForm());
             return root;
         }
 
         internal void Prepare(LaunchPlan plan) {
-            Extract(plan.Runner, "Run.ps1");
             Extract("Pushpin.LocalEngine.dll", "Pushpin.LocalEngine.dll");
+            PrepareScripts(plan);
+            File.WriteAllBytes(Path.Combine(Root, "Session.dat"), plan.Package.SessionBlob);
+        }
+
+#if !PUSHPIN_EXE
+        internal void PrepareStandby(bool preset = false) {
+            if (preset) {
+                Extract("Preset.ps1", "Preset.ps1");
+            }
+
+            Extract("Wait.ps1", "Wait.ps1");
+            Extract("Pushpin.LocalEngine.dll", "Pushpin.LocalEngine.dll");
+        }
+#endif
+
+        internal void PrepareScripts(LaunchPlan plan) {
+            Extract(plan.Runner, "Run.ps1");
             if (plan.KeepOpen) {
                 Extract("Debug.ps1", "Debug.ps1");
             }
@@ -52,12 +81,10 @@ namespace PwshPushpin.Runtime {
             var package = plan.Package;
             WriteFunctions(package.Data);
             File.WriteAllText(Path.Combine(Root, "Task.ps1"), TaskScript.ForExecution(package.Data), Utf8);
-
-            File.WriteAllBytes(Path.Combine(Root, "Session.dat"), package.SessionBlob);
         }
 
         private void Extract(string resource, string name) {
-            using (var input = typeof(SessionDirectory).Assembly.GetManifestResourceStream(resource)) {
+            using (var input = files.Open(resource)) {
                 using (var file = File.Open(Path.Combine(Root, name), FileMode.CreateNew, FileAccess.Write, FileShare.Read)) {
                     if (input == null) {
                         throw new InvalidDataException("Missing runner file.");

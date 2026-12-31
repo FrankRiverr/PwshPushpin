@@ -61,9 +61,7 @@ namespace PwshPushpin.ScriptReader {
         }
 
         private void ImportWindowsBindings(KeyHandler newline) {
-            // Build from the effective key list. Replaying just the overrides
-            // would silently re-enable keys removed by the user. Ctrl+c and
-            // Ctrl+C are different PSReadLine keys.
+            // Preserve unbound keys and case-sensitive chords from the effective host key map.
             var byKey = new Dictionary<string, PSKeyInfo>(StringComparer.Ordinal);
             var actions = new Dictionary<string, KeyHandler>(StringComparer.Ordinal);
             foreach (var entry in _dispatchTable) {
@@ -71,8 +69,74 @@ namespace PwshPushpin.ScriptReader {
                 actions[entry.Value.BriefDescription] = entry.Value;
             }
 
-            // Extra built-in editing commands available via Set-PSReadLineKeyHandler.
-            // Only local methods can run. Never import a callback by reflection.
+            AddDraftActions(actions, newline);
+
+            // The two newline keys and F9/F10 are installed after the import.
+            _dispatchTable = new Dictionary<PSKeyInfo, KeyHandler> {
+                [Keys.CtrlC] = actions[nameof(CopyOrCancelLine)]
+            };
+
+            _chordDispatchTable.Clear();
+
+            foreach (var binding in Parent.PSConsoleReadLine.GetKeyHandlers()) {
+                if (string.IsNullOrEmpty(binding.Function) ||
+                    !actions.TryGetValue(binding.Function, out var action)) {
+                    continue;
+                }
+
+                // A script can reuse a built-in name. Only accept consistent metadata.
+                var description = PSReadLineResources.ResourceManager.GetString(binding.Function + "Description");
+                if (binding.Description != (description ?? binding.Function)) {
+                    continue;
+                }
+
+                if (TryDraftChord(binding.Key, byKey, out var first, out var second)) {
+                    BindDraftAction(first, second, action);
+                }
+            }
+        }
+
+        private void BindDraftAction(PSKeyInfo first, PSKeyInfo second, KeyHandler action) {
+            if (first == Keys.Enter || first == Keys.ShiftEnter || first == Keys.CtrlC ||
+                IsDraftAction(first)) {
+                return;
+            }
+
+            if (second == null) {
+                _dispatchTable[first] = action;
+                return;
+            }
+
+            if (!_chordDispatchTable.TryGetValue(first, out var rest)) {
+                _dispatchTable[first] = MakeKeyHandler(Chord, "ChordFirstKey");
+                rest = _chordDispatchTable[first] = new Dictionary<PSKeyInfo, KeyHandler>();
+            }
+
+            rest[second] = action;
+        }
+
+        private static bool TryDraftChord(string key, Dictionary<string, PSKeyInfo> byKey,
+                out PSKeyInfo first, out PSKeyInfo second) {
+            second = null;
+            if (!byKey.TryGetValue(key, out first)) {
+                // The native parser also handles literal commas and '+',
+                // which would be ambiguous with a plain string split.
+                try {
+                    var chord = ConsoleKeyChordConverter.Convert(key);
+                    first = PSKeyInfo.FromConsoleKeyInfo(chord[0]);
+                    if (chord.Length == 2) {
+                        second = PSKeyInfo.FromConsoleKeyInfo(chord[1]);
+                    }
+                } catch (ArgumentException) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private void AddDraftActions(Dictionary<string, KeyHandler> actions, KeyHandler newline) {
+            // Accept only the editor's own built-ins, never callbacks from the host.
             void Add(Action<ConsoleKeyInfo?, object> action) {
                 string name = action.Method.Name;
                 actions[name] = MakeKeyHandler(action, name);
@@ -133,60 +197,6 @@ namespace PwshPushpin.ScriptReader {
             // Even a rebound host submit command only inserts an LF in a draft.
             actions[nameof(AcceptLine)] = actions[nameof(ValidateAndAcceptLine)] =
                 actions[nameof(AcceptAndGetNext)] = actions[nameof(AddLine)] = newline;
-
-            // The two newline keys and F9/F10 are installed after the import.
-            _dispatchTable = new Dictionary<PSKeyInfo, KeyHandler> {
-                [Keys.CtrlC] = actions[nameof(CopyOrCancelLine)]
-            };
-
-            _chordDispatchTable.Clear();
-
-            foreach (var binding in Parent.PSConsoleReadLine.GetKeyHandlers()) {
-                if (string.IsNullOrEmpty(binding.Function) ||
-                    !actions.TryGetValue(binding.Function, out var action)) {
-                    continue;
-                }
-
-                // A script can supply a built-in's name as its brief description.
-                // Ignore inconsistent metadata. Even an exact imitation can
-                // only select our own built-in implementation.
-                var description = PSReadLineResources.ResourceManager.GetString(binding.Function + "Description");
-                if (binding.Description != (description ?? binding.Function)) {
-                    continue;
-                }
-
-                PSKeyInfo first, second = null;
-                if (!byKey.TryGetValue(binding.Key, out first)) {
-                    // The native parser also handles literal commas and '+',
-                    // which would be ambiguous with a plain string split.
-                    try {
-                        var chord = ConsoleKeyChordConverter.Convert(binding.Key);
-                        first = PSKeyInfo.FromConsoleKeyInfo(chord[0]);
-                        if (chord.Length == 2) {
-                            second = PSKeyInfo.FromConsoleKeyInfo(chord[1]);
-                        }
-                    } catch (ArgumentException) {
-                        continue;
-                    }
-                }
-
-                if (first == Keys.Enter || first == Keys.ShiftEnter || first == Keys.CtrlC ||
-                    IsDraftAction(first)) {
-                    continue;
-                }
-
-                if (second == null) {
-                    _dispatchTable[first] = action;
-                    continue;
-                }
-
-                if (!_chordDispatchTable.TryGetValue(first, out var rest)) {
-                    _dispatchTable[first] = MakeKeyHandler(Chord, "ChordFirstKey");
-                    rest = _chordDispatchTable[first] = new Dictionary<PSKeyInfo, KeyHandler>();
-                }
-
-                rest[second] = action;
-            }
         }
     }
 }

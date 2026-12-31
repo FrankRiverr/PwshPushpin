@@ -19,32 +19,54 @@
     $full
 }
 
-function Get-PushpinTemplateIndex {
-    ConvertFrom-Json -AsHashtable -InputObject ([IO.File]::ReadAllText("$script:PushpinRoot\Private\Launcher\Templates.json"))
+function Resolve-PushpinGroup {
+    param($Options, $Existing, [bool]$Administrator)
+
+    $select = $Options.ContainsKey('Group')
+    $explicit = $Options.ContainsKey('Prewarm')
+    if ($explicit -and !$Options['Prewarm']) {
+        if ($select) {
+            throw 'A disabled prewarm option cannot select a group.'
+        }
+
+        return
+    }
+
+    if (!$explicit -and !$select -and !$Existing) {
+        return
+    }
+
+    if ($Administrator) {
+        throw 'Elevated tasks require the standard launcher.'
+    }
+
+    if ($select) {
+        return [PwshPushpin.Runtime.PrewarmGroup]::Normalize($Options['Group'])
+    }
+
+    if ($Existing) {
+        return $Existing
+    }
+
+    [PwshPushpin.Runtime.PrewarmGroup]::Default
 }
 
 function Get-PushpinTemplate {
-    param([bool]$Administrator)
+    param([bool]$Administrator, [string]$Manifest)
 
-    $kind = if ([Environment]::OSVersion.Version.Build -ge 26100) {
-        'Detached'
-    } else {
-        'Legacy'
+    $root = $script:PushpinRoot
+    if ($Manifest) {
+        $item = Get-Item -LiteralPath $Manifest -ErrorAction Stop
+        if ($item -isnot [IO.FileInfo] -or $item.Name -ne 'PwshPushpin.psd1' -or $item.LinkType) {
+            throw 'Supply a PwshPushpin.psd1 manifest for a standalone launcher.'
+        }
+
+        # Only locate the sibling template. The loaded library owns its identity.
+        $root = $item.DirectoryName
     }
 
-    $level = if ($Administrator) {
-        'Admin'
-    } else {
-        'User'
-    }
-
-    $id = "$kind-$level"
-    $bytes = [IO.File]::ReadAllBytes("$script:PushpinRoot\Private\Launcher\$id.bin")
-    if ([PwshPushpin.Runtime.Package]::Digest($bytes) -cne (Get-PushpinTemplateIndex)[$id]) {
-        throw "Damaged launcher template $id."
-    }
-
-    , $bytes
+    $library = [PwshPushpin.Runtime.LauncherLibrary]::Current
+    , $library.ReadBase("$root\Private\Launcher", $Administrator)
 }
 
 function Read-PushpinPackage {
@@ -53,31 +75,171 @@ function Read-PushpinPackage {
     Confirm-PushpinPackage ([PwshPushpin.Runtime.Package]::Open($File))
 }
 
+function Get-PushpinRuntimeInfo {
+    param($Package)
+
+    $library = [PwshPushpin.Runtime.LauncherLibrary]::Current
+    $library.Identify($Package.RuntimeId, $Package.Data.Administrator, $Package.DecoratorId)
+}
+
 function Confirm-PushpinPackage {
     param($Package)
 
-    $level = if ($Package.Data.Administrator) {
-        'Admin'
+    $null = Get-PushpinRuntimeInfo $Package
+    $Package
+}
+
+function Get-PushpinPrewarmRestriction {
+    param($Data, [string]$Mode, [bool]$Keep)
+
+    if ($Data.Administrator) {
+        return 'Administrator tasks require ordinary startup.'
+    }
+
+    if ($Data.LoadProfile) {
+        return 'Profile loading requires ordinary startup.'
+    }
+
+    if ($Keep) {
+        return 'A retained shell requires ordinary startup.'
+    }
+
+    if ($Mode -notin 'Auto', 'Hidden') {
+        return "Window mode $Mode requires ordinary startup."
+    }
+
+    if ($Data.OutputMode -eq 'Object') {
+        return 'Redirected Object output requires ordinary startup.'
+    }
+}
+
+function Resolve-PushpinLauncher {
+    param($Source, $Options)
+
+    $reference = $image = $null
+    $digest = $Source.RuntimeId
+    $administrator = $Source.Data.Administrator
+    $group = Resolve-PushpinGroup $Options $Source.Group $administrator
+
+    if ($Options.ContainsKey('RuntimeFrom')) {
+        $path = $Options['RuntimeFrom']
+        if ([IO.Path]::GetExtension($path) -eq '.exe') {
+            $reference = Read-PushpinPackage (Resolve-PushpinPath $path)
+            if ($reference.Data.Administrator -ne $administrator) {
+                throw 'The reference and input must have the same elevation policy.'
+            }
+
+            $digest = $reference.RuntimeId
+        } else {
+            $image = Get-PushpinTemplate $administrator $path
+            $digest = [PwshPushpin.Runtime.Package]::Digest($image)
+        }
+    } elseif ($Options['UpdateRuntime']) {
+        $image = Get-PushpinTemplate $administrator
+        $digest = [PwshPushpin.Runtime.Package]::Digest($image)
+    }
+
+    if ($digest -cne $Source.RuntimeId) {
+        [PwshPushpin.Runtime.LauncherLibrary]::Current.RequireCurrent($digest, $administrator)
+    }
+
+    [pscustomobject]@{
+        Image = $image
+        Reference = $reference
+        Group = $group
+        ChangesRuntime = $digest -cne $Source.RuntimeId
+    }
+}
+
+function Set-PushpinLayer {
+    param($Package, [string]$Group)
+
+    if (!$Group) {
+        return $Package.Undecorate()
+    }
+
+    if (!$Package.Prewarm) {
+        $library = [PwshPushpin.Runtime.LauncherLibrary]::Current
+        $layer = $library.ReadLayer("$script:PushpinRoot\Private\Launcher", $Package.RuntimeId)
+        return $Package.Decorate($layer, $Group)
+    }
+
+    if ($Group -cne $Package.Group) {
+        return $Package.ChangeGroup($Group)
+    }
+
+    $Package
+}
+
+function Resolve-PushpinEditPaths {
+    param($Options)
+
+    $hasReference = $Options.ContainsKey('RuntimeFrom')
+    if (!$Options.ContainsKey('WindowMode') -and !$Options.ContainsKey('KeepOpen') -and
+        !$Options['CreateWindow'] -and !$Options['UpdateRuntime'] -and !$Options.ContainsKey('Prewarm') -and
+        !$Options.ContainsKey('Group') -and !$hasReference) {
+        throw 'Select a window policy, prewarm setting or runtime update.'
+    }
+
+    if ($hasReference -and $Options['UpdateRuntime']) {
+        throw 'Choose either -RuntimeFrom or -UpdateRuntime.'
+    }
+
+    $original = Resolve-PushpinPath $Options['Path']
+    $replace = [bool]$Options['InPlace']
+    $file = if ($replace) { $original } else { Resolve-PushpinPath $Options['OutputFile'] }
+    if (!$replace -and [IO.File]::Exists($file)) {
+        throw 'Choose an unused output path. To replace the original, specify -InPlace.'
+    }
+
+    $backup = $null
+    if ($Options.ContainsKey('BackupFile')) {
+        $backup = Resolve-PushpinPath $Options['BackupFile']
+        if (!$replace -or $backup -eq $original -or [IO.File]::Exists($backup)) {
+            throw 'Choose an unused EXE backup path and specify -InPlace.'
+        }
+    }
+
+    @{ Original = $original; Output = $file; Backup = $backup }
+}
+
+function Get-PushpinEditAction {
+    param($Selection, $Backup)
+
+    $description = if ($Selection.Group) { "prewarm group $($Selection.Group)" } else { 'standalone' }
+    $action = if ($Selection.ChangesRuntime) {
+        "Switch to $description launcher (new task ID)"
     } else {
-        'User'
+        "Save $description launch policy (same task ID)"
     }
 
-    $index = Get-PushpinTemplateIndex
-    if ($Package.RuntimeId -cin $index["Detached-$level"], $index["Legacy-$level"]) {
-        return $Package
+    if ($Backup) {
+        $action += ", keeping the original at $Backup"
     }
 
-    # A local build can differ from the published binary. Keep trust scoped to the requested UAC level.
-    $published = Import-PowerShellDataFile -LiteralPath "$script:PushpinRoot\Private\Core\Runtime.lock.psd1"
-    if ($Package.RuntimeId -cin $published["Detached-$level.bin"], $published["Legacy-$level.bin"]) {
-        return $Package
+    $action
+}
+
+function New-PushpinEditedPackage {
+    param($Edit, $Selection, $Policy)
+
+    $package = $Edit.Source
+    if ($Selection.ChangesRuntime) {
+        if ($Selection.Reference) {
+            $package = $Edit.WithLauncher($Selection.Reference, $Policy.Mode, $Policy.Keep)
+        } else {
+            $package = [PwshPushpin.Runtime.Package]::Create($Selection.Image, $package.Data, $Policy.Mode, $Policy.Keep)
+        }
     }
 
-    throw 'Unknown Pushpin runtime. Use the matching PwshPushpin build.'
+    Set-PushpinLayer $package $Selection.Group
 }
 
 function Write-PushpinPackage {
-    param($Package, [string]$File, $Policy, [switch]$Replace, [ref]$Digest)
+    param(
+        $Package, [string]$File, $Policy, [switch]$Replace, [ref]$Digest,
+        $Edit, [string]$BackupFile
+    )
 
     $dir = [IO.Path]::GetDirectoryName($File)
     $stage = [IO.Path]::Combine($dir, '.pushpin-' + [guid]::NewGuid().ToString('N') + '.tmp')
@@ -96,8 +258,13 @@ function Write-PushpinPackage {
             $stream.ReadExactly($bytes, 0, $bytes.Length)
             $check = Confirm-PushpinPackage ([PwshPushpin.Runtime.Package]::Parse($bytes))
             if ($check.RuntimeId -cne $Package.RuntimeId -or $check.TaskId -cne $Package.TaskId -or
+                $check.DecoratorId -cne $Package.DecoratorId -or $check.Group -cne $Package.Group -or
                 $check.WindowMode -cne $Policy.Mode -or $check.KeepOpen -ne $Policy.Keep) {
                 throw 'Saved package failed verification.'
+            }
+
+            if ($Edit) {
+                $Edit.VerifyContent($check)
             }
 
             if ($null -ne $Digest) {
@@ -107,7 +274,9 @@ function Write-PushpinPackage {
             $stream.Dispose()
         }
 
-        if ($Replace -and [IO.File]::Exists($File)) {
+        if ($Replace -and $Edit) {
+            $Edit.Commit($stage, $BackupFile)
+        } elseif ($Replace -and [IO.File]::Exists($File)) {
             [IO.File]::Replace($stage, $File, [NullString]::Value)
         } else {
             [IO.File]::Move($stage, $File)

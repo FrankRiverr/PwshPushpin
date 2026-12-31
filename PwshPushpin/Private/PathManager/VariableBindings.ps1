@@ -1,184 +1,136 @@
 ﻿function Find-PushpinBinding {
     param($Caller, [string]$Name, [string]$Scope, $BoundModule)
 
-    $frames = $Caller.Frames
-    $locals = $Caller.Locals
-    if ($Scope -ne 'global') {
-        if ($BoundModule) {
-            $bound = $BoundModule.SessionState.PSVariable.Get("script:$Name")
-            if ($bound) {
-                return $bound
-            }
-        }
-
-        if ($Scope -eq 'script') {
-            for ($level = $Frames.Length - 1; $level -ge 0; $level--) {
-                if ($Frames[$level].ScriptName -eq $Frames[0].ScriptName -and $Frames[$level].FunctionName -eq '<ScriptBlock>') {
-                    if ($locals[$level].ContainsKey($Name)) {
-                        return $locals[$level][$Name]
-                    }
-
-                    # A called function cannot shadow a top-level script binding.
-                    break
-                }
-            }
-        } else {
-            foreach ($map in $locals) {
-                if ($map.ContainsKey($Name)) {
-                    return $map[$Name]
-                }
-            }
+    if ($Scope -ne 'global' -and $BoundModule -and $BoundModule -ne $Caller.Session.Module) {
+        $bound = $BoundModule.SessionState.PSVariable.Get("script:$Name")
+        if ($bound) {
+            return $bound
         }
     }
 
-    $ExecutionContext.SessionState.PSVariable.Get("global:$Name")
+    # Call stack frames omit variables created dynamically or in dot-sourced scopes.
+    $path = if ($Scope) { $Scope + ':' + $Name } else { $Name }
+    $Caller.Session.PSVariable.Get($path)
 }
 
-function Get-PushpinReferencedNames {
-    param($Source, $Task)
+function Add-PushpinVariableRead {
+    param($Scan, $Node)
 
-    $body = $source.Ast
-    $names = @{}
+    $path = $Node.VariablePath.UserPath
+    $target = $Node
 
-    $assigned = @{}
-
-    foreach ($node in $body.FindAll({ param($n) $n -is [Management.Automation.Language.VariableExpressionAst] -or
-                $n -is [Management.Automation.Language.CommandAst] }, $true)) {
-        if ($node -is [Management.Automation.Language.CommandAst]) {
-            # Calls inside a module resolve in its own session state.
-            if ($source.Path) {
-                continue
-            }
-
-            $cmd = $node.GetCommandName()
-            if (!$cmd) {
-                Add-PushpinDiagnostic $Task "Dynamic command at line $($node.Extent.StartLineNumber)."
-            }
-
-            if ($cmd -in 'Get-Variable', 'gv', 'Microsoft.PowerShell.Utility\Get-Variable') {
-                $literal = Get-PushpinLiteralArgument $node 'Name'
-                if ($literal -match '^[\p{L}_]\w*$') {
-                    $names[$literal] = $true
-                } else {
-                    Add-PushpinDiagnostic $Task "Dynamic variable lookup at line $($node.Extent.StartLineNumber)."
-                }
-            }
-
-            continue
-        }
-
-        $path = $node.VariablePath.UserPath
-        $target = $node
-
-        while ($target.Parent -is [Management.Automation.Language.AttributedExpressionAst]) {
-            $target = $target.Parent
-        }
-
-        $parent = $target.Parent
-        if ($parent -is [Management.Automation.Language.ParameterAst] -and $parent.Name -eq $target) {
-            $assigned[$path] = $parent.Parent.Parent
-            continue
-        }
-
-        if ($parent -is [Management.Automation.Language.ForEachStatementAst] -and $parent.Variable -eq $target) {
-            continue
-        }
-
-        if ($parent -is [Management.Automation.Language.AssignmentStatementAst] -and
-            $parent.Left -eq $target -and $parent.Operator -eq 'Equals') {
-            # A root assignment can hide later reads, but its right-hand side can still use the old value.
-            if ($parent.Parent -eq $body.EndBlock) {
-                $assigned[$path] = $parent
-            }
-
-            continue
-        }
-
-        $prior = $assigned[$path]
-        if ($prior -is [Management.Automation.Language.AssignmentStatementAst] -and $prior.Extent.EndOffset -le $node.Extent.StartOffset) {
-            continue
-        }
-
-        if ($prior -is [Management.Automation.Language.ScriptBlockAst] -and
-            $node.Extent.StartOffset -ge $prior.Extent.StartOffset -and $node.Extent.EndOffset -le $prior.Extent.EndOffset) {
-            continue
-        }
-
-        $names[$path] = $true
+    while ($target.Parent -is [Management.Automation.Language.AttributedExpressionAst]) {
+        $target = $target.Parent
     }
 
-    $names
+    $parent = $target.Parent
+    if ($parent -is [Management.Automation.Language.ParameterAst] -and $parent.Name -eq $target) {
+        $Scan.Assigned[$path] = $parent.Parent.Parent
+        return
+    }
+
+    if ($parent -is [Management.Automation.Language.ForEachStatementAst] -and $parent.Variable -eq $target) {
+        return
+    }
+
+    if ($parent -is [Management.Automation.Language.AssignmentStatementAst] -and
+        $parent.Left -eq $target -and $parent.Operator -eq 'Equals') {
+        # A root assignment can hide later reads, but its right-hand side can still use the old value.
+        if ($parent.Parent -eq $Scan.Source.Ast.EndBlock) {
+            $Scan.Assigned[$path] = $parent
+        }
+
+        return
+    }
+
+    $prior = $Scan.Assigned[$path]
+    if ($prior -is [Management.Automation.Language.AssignmentStatementAst] -and $prior.Extent.EndOffset -le $Node.Extent.StartOffset) {
+        return
+    }
+
+    if ($prior -is [Management.Automation.Language.ScriptBlockAst] -and
+        $Node.Extent.StartOffset -ge $prior.Extent.StartOffset -and $Node.Extent.EndOffset -le $prior.Extent.EndOffset) {
+        return
+    }
+
+    $Scan.Names[$path] = $true
+}
+
+function Resolve-PushpinVariable {
+    param($Caller, $Scan, $Path, $Skip)
+
+    if ($Path -notmatch '^(?:(global|script|local|private):)?([\p{L}_]\w*)$') {
+        return
+    }
+
+    $scope = $Matches[1]
+    $key = $Matches[2]
+    if ($Skip.Contains($key) -or $key -like '__pushpin*') {
+        return
+    }
+
+    $modulePath = $Scan.Source.Path
+    if ($modulePath -and $scope -notin 'script', 'global') {
+        return
+    }
+
+    if ($scope -eq 'global') {
+        $modulePath = $null
+    }
+
+    $binding = if ($modulePath) {
+        $Scan.Source.Module.SessionState.PSVariable.Get("script:$key")
+    } else {
+        Find-PushpinBinding $Caller $key $scope $Scan.Source.Module
+    }
+
+    if (!$binding) {
+        return
+    }
+
+    $targetScope = if ($scope -eq 'global') {
+        'global'
+    } elseif (!$modulePath -and $scope -ne 'script' -and $Scan.Names.ContainsKey("script:$key")) {
+        'local'
+    } else {
+        'script'
+    }
+
+    @{
+        Id      = "$modulePath|$targetScope|$key"
+        Name    = $key
+        Scope   = $targetScope
+        Module  = $modulePath
+        Binding = $binding
+    }
 }
 
 function Get-PushpinVariableRecords {
-    param($Caller, $References, $Task, $Graph, $Skip)
+    param($Caller, $Requirements, $Task, $Graph, $Skip)
 
     $records = @{}
-
-    foreach ($source in $References) {
-        $names = Get-PushpinReferencedNames $source $Task
-
-        foreach ($path in $names.Keys) {
-            if ($path -notmatch '^(?:(global|script|local|private):)?([\p{L}_]\w*)$') {
-                continue
-            }
-
-            $scope = $Matches[1]
-            $key = $Matches[2]
-            if ($skip.Contains($key) -or $key -like '__pushpin*' -or $key -like '__um*') {
-                continue
-            }
-
-            $modulePath = $source.Path
-            if ($modulePath -and $scope -notin 'script', 'global') {
-                continue
-            }
-
-            if ($scope -eq 'global') {
-                $modulePath = $null
-            }
-
-            if ($modulePath) {
-                $binding = $source.Module.SessionState.PSVariable.Get("script:$key")
-                if (!$binding) {
-                    continue
-                }
-            } else {
-                $binding = Find-PushpinBinding $Caller $key $scope $source.Module
-            }
-
-            if (!$binding) {
-                continue
-            }
-
-            $targetScope = if ($scope -eq 'global') {
-                'global'
-            } elseif (!$modulePath -and $scope -ne 'script' -and $names.ContainsKey("script:$key")) {
-                'local'
-            } else {
-                'script'
-            }
-
-            $id = "$modulePath|$targetScope|$key"
-            if ($records.ContainsKey($id)) {
+    foreach ($scan in $Requirements.Sources) {
+        foreach ($path in $scan.Names.Keys) {
+            $variable = Resolve-PushpinVariable $Caller $scan $path $Skip
+            if (!$variable -or $records.ContainsKey($variable.Id)) {
                 continue
             }
 
             try {
-                $data = ConvertTo-PushpinValue $binding.Value $graph
+                $data = ConvertTo-PushpinValue $variable.Binding.Value $Graph
             } catch {
-                if ($modulePath) {
-                    Add-PushpinDiagnostic $Task "Module variable '$key' in '$modulePath' requires initialization."
+                if ($variable.Module) {
+                    Add-PushpinDiagnostic $Task "Module variable '$($variable.Name)' in '$($variable.Module)' requires initialization."
                     continue
                 }
 
                 throw "Cannot capture variable '$path'. $($_.Exception.Message)"
             }
 
-            $records[$id] = @{
-                Name   = $key
-                Scope  = $targetScope
-                Module = $modulePath
+            $records[$variable.Id] = @{
+                Name   = $variable.Name
+                Scope  = $variable.Scope
+                Module = $variable.Module
                 Data   = $data
             }
         }

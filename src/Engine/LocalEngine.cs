@@ -44,25 +44,40 @@ namespace PwshPushpin.LocalEngine {
             return list;
         }
 
-        private static string Text(object value) {
+        internal static string Text(object value) {
             return Convert.ToString(Base(value), CultureInfo.InvariantCulture);
         }
 
-        public static Engine Open(IDictionary state) {
-            var engine = new Engine();
-            var blob = File.ReadAllBytes(Path.Combine(Text(state["Root"]), "Session.dat"));
-            string key = Text(state["SessionKey"]);
+        private sealed class PreparedData {
+            internal string Root, Key;
+            internal TaskData Data;
+        }
+
+        private static PreparedData pending;
+
+        private static TaskData DecodeSession(byte[] blob, string key, Action unprotected = null) {
             if (String.IsNullOrEmpty(key)) {
                 throw new InvalidDataException("Missing PwshPushpin session key.");
             }
 
             byte[] bytes = ProtectedData.Unprotect(blob, Encoding.ASCII.GetBytes(key), DataProtectionScope.CurrentUser);
-
             try {
-                engine.Data = TaskCodec.Decode(bytes);
+                if (unprotected != null) {
+                    unprotected();
+                }
+
+                return TaskCodec.Decode(bytes);
             } finally {
                 Array.Clear(bytes, 0, bytes.Length);
             }
+        }
+
+        public static Engine Open(IDictionary state) {
+            string root = Text(state["Root"]), key = Text(state["SessionKey"]);
+            var prepared = Interlocked.Exchange(ref pending, null);
+            var engine = new Engine();
+            engine.Data = prepared != null && prepared.Root == root && prepared.Key == key
+                ? prepared.Data : DecodeSession(File.ReadAllBytes(Path.Combine(root, "Session.dat")), key);
 
             var task = engine.Data;
             if (task.RecordLastStatement && state.Contains("CommandLine")) {

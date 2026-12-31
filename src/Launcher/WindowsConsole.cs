@@ -53,6 +53,7 @@ namespace PwshPushpin.Runtime {
         [DllImport("kernel32.dll")] private static extern bool AttachConsole(uint pid);
         [DllImport("kernel32.dll")] private static extern IntPtr GetStdHandle(int kind);
         [DllImport("kernel32.dll")] private static extern uint GetFileType(IntPtr handle);
+        [DllImport("kernel32.dll")] private static extern bool GetConsoleMode(IntPtr handle, out uint mode);
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr CreateFileW(string file, uint access, uint share, ref Attributes security, uint create, uint attrs, IntPtr template);
@@ -74,6 +75,33 @@ namespace PwshPushpin.Runtime {
             }
         }
 
+        internal static bool IsPipe(int kind) {
+            return GetFileType(GetStdHandle(kind)) == 3;
+        }
+
+        internal static string InputKind() {
+            return HandleKind(-10);
+        }
+
+        internal static string HandleKind(int kind) {
+            var input = GetStdHandle(kind);
+            if (input == IntPtr.Zero || input == new IntPtr(-1)) {
+                return "None";
+            }
+
+            uint mode;
+            switch (GetFileType(input)) {
+                case 1:
+                    return "File";
+                case 3:
+                    return "Pipe";
+                case 2:
+                    return GetConsoleMode(input, out mode) ? "Console" : "Character";
+                default:
+                    return null;
+            }
+        }
+
         public static bool Redirected(int kind) {
             uint type = GetFileType(GetStdHandle(kind));
             return type == 1 || type == 3;
@@ -81,6 +109,32 @@ namespace PwshPushpin.Runtime {
 
         public static bool AttachParent() {
             return GetConsoleCP() != 0 || AttachConsole(UInt32.MaxValue);
+        }
+
+#if DESKTOP_CONTROLLER
+        internal static Process StartController(string arguments) {
+            const int NoWindow = 0x08000000;
+            return StartNative(Environment.ProcessPath, "serve" + arguments, NoWindow, IntPtr.Zero, AppContext.BaseDirectory);
+        }
+#endif
+
+        private static Process StartNative(string file, string arguments, int flags, IntPtr environment, string directory) {
+            var command = new StringBuilder("\"" + file + "\" " + arguments);
+            var startup = new Startup { size = Marshal.SizeOf(new Startup()) };
+            Child child;
+
+            // Do not inherit unrelated handles from the calling shell.
+            if (!CreateProcessW(file, command, IntPtr.Zero, IntPtr.Zero, false, flags,
+                    environment, directory, ref startup, out child)) {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+
+            try {
+                return Process.GetProcessById(child.pid);
+            } finally {
+                CloseHandle(child.thread);
+                CloseHandle(child.process);
+            }
         }
 
         public static Process Start(ProcessStartInfo info, string mode) {
@@ -120,23 +174,8 @@ namespace PwshPushpin.Runtime {
             }
 
             IntPtr env = Marshal.StringToHGlobalUni(block.ToString());
-            var start = new Startup { size = Marshal.SizeOf(new Startup()) };
-
-            var args = new StringBuilder("\"" + info.FileName + "\" " + info.Arguments);
-            Child child;
-
             try {
-                if (!CreateProcessW(info.FileName, args, IntPtr.Zero, IntPtr.Zero, false, NewConsole | UnicodeEnvironment,
-                                    env, info.WorkingDirectory, ref start, out child)) {
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
-                }
-
-                try {
-                    return Process.GetProcessById(child.pid);
-                } finally {
-                    CloseHandle(child.thread);
-                    CloseHandle(child.process);
-                }
+                return StartNative(info.FileName, info.Arguments, NewConsole | UnicodeEnvironment, env, info.WorkingDirectory);
             } finally {
                 Marshal.FreeHGlobal(env);
             }
@@ -159,8 +198,11 @@ namespace PwshPushpin.Runtime {
                     int id;
                     if (File.Exists(file) && Int32.TryParse(File.ReadAllText(file), out id)) {
                         var shell = Process.GetProcessById(id);
-                        if (shell.SessionId != Process.GetCurrentProcess().SessionId) {
-                            throw new InvalidOperationException("Unexpected terminal session.");
+                        using (var current = Process.GetCurrentProcess()) {
+                            if (shell.SessionId != current.SessionId) {
+                                shell.Dispose();
+                                throw new InvalidOperationException("Unexpected terminal session.");
+                            }
                         }
 
                         return shell;

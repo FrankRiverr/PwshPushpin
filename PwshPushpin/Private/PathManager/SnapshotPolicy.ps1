@@ -14,105 +14,126 @@
     }
 }
 
-function Select-PushpinSnapshot($Request, $Task, $References, $Records) {
-    $levels = 'Light', 'Medium', 'Max'
-    $requested = switch ($Request) {
-        'Light' {
-            'Light'
-        }
+function Add-PushpinCommandRequirement {
+    param($Requirements, $Command, $Scan, $Task)
 
-        'Medium' {
-            'Medium'
-        }
-
-        'Max' {
-            'Max'
-        }
-
-        default {
-            'Auto'
-        }
+    $name = $Command.GetCommandName()
+    if (!$name) {
+        $Requirements.Opaque = $true
+        Add-PushpinDiagnostic $Task "Dynamic command at line $($Command.Extent.StartLineNumber)."
+        return
     }
 
-    $types = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    $fields = [Collections.Generic.List[string]]::new()
-    $opaque = $false
-    $dynamicVariables = $false
+    $applications = $Requirements.Applications
+    if ($name -match '(?i)\.ps1$' -or $name -in 'iex', 'Invoke-Expression' -or
+        ($applications.ContainsKey($name) -and $applications[$name].Kind -eq 'ExternalScript')) {
+        $Requirements.Opaque = $true
+    }
 
-    foreach ($source in $References) {
-        if ($source.Path) {
-            continue
+    if ($name -in 'gv', 'Get-Variable', 'Microsoft.PowerShell.Utility\Get-Variable') {
+        $literal = Get-PushpinLiteralArgument $Command 'Name'
+        if ($null -eq $literal -or $literal -notmatch '^[\p{L}_]\w*$') {
+            $Requirements.DynamicVariables = $true
+            Add-PushpinDiagnostic $Task "Dynamic variable lookup at line $($Command.Extent.StartLineNumber)."
+        } else {
+            $Scan.Names[$literal] = $true
         }
 
+        return
+    }
+
+    if ($name -eq 'New-Object') {
+        $literal = Get-PushpinLiteralArgument $Command 'TypeName'
+        if ($null -eq $literal) {
+            $Requirements.Opaque = $true
+        } else {
+            $null = $Requirements.Types.Add($literal)
+        }
+    }
+}
+
+function Get-PushpinSnapshotRequirements {
+    param($References, $Task)
+
+    $requirements = @{
+        Applications     = $References[0].Applications
+        Sources          = [Collections.Generic.List[object]]::new()
+        Types            = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        Fields           = [Collections.Generic.List[string]]::new()
+        Opaque           = $false
+        DynamicVariables = $false
+    }
+
+    foreach ($source in $References) {
+        $scan = @{ Source = $source; Names = @{}; Assigned = @{} }
+        $requirements.Sources.Add($scan)
+
         $nodes = $source.Ast.FindAll({
-                param($node)
+            param($node)
+            $node -is [Management.Automation.Language.VariableExpressionAst] -or
                 $node -is [Management.Automation.Language.TypeExpressionAst] -or
                 $node -is [Management.Automation.Language.TypeConstraintAst] -or
                 $node -is [Management.Automation.Language.CommandAst]
-            }, $true)
+        }, $true)
 
         foreach ($node in $nodes) {
+            if ($node -is [Management.Automation.Language.VariableExpressionAst]) {
+                Add-PushpinVariableRead $scan $node
+                continue
+            }
+
+            if ($source.Path) {
+                continue
+            }
+
             if ($node -is [Management.Automation.Language.CommandAst]) {
-                $name = $node.GetCommandName()
-                if (!$name -or $name -match '(?i)\.ps1$' -or $name -in 'iex', 'Invoke-Expression' -or
-                    ($References[0].Applications.ContainsKey($name) -and $References[0].Applications[$name].Kind -eq 'ExternalScript')) {
-                    $opaque = $true
-                }
-
-                if ($name -in 'gv', 'Get-Variable', 'Microsoft.PowerShell.Utility\Get-Variable') {
-                    $literal = Get-PushpinLiteralArgument $node 'Name'
-                    if ($null -eq $literal -or $literal -notmatch '^[\p{L}_]\w*$') {
-                        $dynamicVariables = $true
-                    }
-                }
-
-                if ($name -eq 'New-Object') {
-                    $literal = Get-PushpinLiteralArgument $node 'TypeName'
-                    if ($null -eq $literal) {
-                        $opaque = $true
-                    } else {
-                        $null = $types.Add($literal)
-                    }
-                }
-
+                Add-PushpinCommandRequirement $requirements $node $scan $Task
                 continue
             }
 
             $typeName = $node.TypeName.FullName
-
             foreach ($part in $typeName -split '[\[\], ]+') {
                 if ($part) {
-                    $null = $types.Add($part)
+                    $null = $requirements.Types.Add($part)
                 }
             }
 
             if ($node.Parent -is [Management.Automation.Language.MemberExpressionAst] -and $node.Parent.Static) {
-                $fields.Add($typeName + '::' + $node.Parent.Member.Value)
+                $requirements.Fields.Add($typeName + '::' + $node.Parent.Member.Value)
             }
         }
     }
 
+    $requirements
+}
+
+function Select-PushpinSnapshot {
+    param($Request, $Task, $Needs, $Records)
+
+    $levels = 'Light', 'Medium', 'Max'
+    $requested = switch ($Request) {
+        'Light' { 'Light' }
+        'Medium' { 'Medium' }
+        'Max' { 'Max' }
+        default { 'Auto' }
+    }
+
     $inventory = [PwshPushpin.Snapshot.AssemblyState]::Capture(
-        $PSHOME, [string[]]$types, $fields.ToArray(), ($requested -eq 'Max' -or $opaque)
+        $PSHOME, [string[]]$Needs.Types, $Needs.Fields.ToArray(), ($requested -eq 'Max' -or $Needs.Opaque)
     )
 
-    $minimum = if ($opaque -or $inventory.Files.Count) {
-        2
-    } elseif ($Records.Count -or $dynamicVariables -or $Task.Functions.Count -or
+    $minimum = if ($Needs.Opaque -or $inventory.Files.Count) {
+        'Max'
+    } elseif ($Records.Count -or $Needs.DynamicVariables -or $Task.Functions.Count -or
         $Task.Modules.Count -or $Task.Aliases.Count) {
-        1
+        'Medium'
     } else {
-        0
+        'Light'
     }
 
-    $tier = if ($requested -eq 'Auto') {
-        $levels[$minimum]
-    } else {
-        $requested
-    }
-
-    if ([array]::IndexOf($levels, $tier) -lt $minimum) {
-        throw "InsufficientSnapshot: requested $tier, need $($levels[$minimum])."
+    $tier = if ($requested -eq 'Auto') { $minimum } else { $requested }
+    if ([array]::IndexOf($levels, $tier) -lt [array]::IndexOf($levels, $minimum)) {
+        throw "InsufficientSnapshot: requested $tier, need $minimum."
     }
 
     foreach ($item in $inventory.Files.Values) {
@@ -123,6 +144,6 @@ function Select-PushpinSnapshot($Request, $Task, $References, $Records) {
         Request      = $requested
         Tier         = $tier
         Files        = $inventory.Files
-        AllVariables = ($opaque -or $dynamicVariables -or $requested -in 'Medium', 'Max')
+        AllVariables = ($Needs.Opaque -or $Needs.DynamicVariables -or $requested -in 'Medium', 'Max')
     }
 }

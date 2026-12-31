@@ -24,6 +24,17 @@ foreach ($file in $modules) {
         $opts.Prefix = $binding.Prefix
     }
 
+    if ($binding -and $binding.ContainsKey('ExportFilters')) {
+        # Filtering a single kind implicitly disables all the others.
+        foreach ($kind in 'Function', 'Cmdlet', 'Alias', 'Variable') {
+            if ($binding.ExportFilters.ContainsKey($kind)) {
+                $opts[$kind] = [string[]]$binding.ExportFilters[$kind]
+            } else {
+                $opts[$kind] = '*'
+            }
+        }
+    }
+
     $absent = foreach ($name in $s.Applications.psbase.Keys) {
         if (!$aliasTable.ContainsKey($name) -and !$items.Exists("Alias:$name", $false, $true)) {
             $name
@@ -50,6 +61,26 @@ foreach ($file in $modules) {
         if ([object]::ReferenceEquals($aliasInfo.Module, $loaded[0]) -and
             $aliasInfo.Definition -ceq $export.Definition -and $aliasInfo.Options -eq 'None') {
             $s.ImportedAliases[$name] = @{ Alias = $aliasInfo; Target = $aliasInfo.Definition }
+        }
+    }
+}
+
+if ($stateData.SnapshotTier -eq 'Full') {
+    foreach ($entry in $stateData.RemovedCommands) {
+        if ($entry.Kind -notin 'Alias', 'Function') {
+            throw 'Invalid command provider.'
+        }
+
+        $path = $entry.Kind + ':' + $entry.Name
+        # AllScope aliases have a separate table entry in each enclosing scope.
+        $remaining = @(Microsoft.PowerShell.Utility\Get-PSCallStack).Count + 1
+        while ($items.Exists($path, $false, $true)) {
+            $current = $items.Get([string[]]@($path), $false, $true)[0]
+            if ($remaining-- -le 0 -or $current.Module -or $current.Definition -cne $entry.Definition) {
+                throw "Cannot restore the absence of default command '$path'."
+            }
+
+            Microsoft.PowerShell.Management\Remove-Item -LiteralPath $path -Force -ErrorAction Stop
         }
     }
 }

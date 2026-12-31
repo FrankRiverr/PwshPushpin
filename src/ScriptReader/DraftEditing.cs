@@ -137,6 +137,8 @@ namespace PwshPushpin.ScriptReader {
             return marks.PadRight(first, '>').Insert(first, new string(soft ? '.' : '>', count));
         }
 
+        private const int DraftIndentWidth = 2;
+
         private string NextDraftIndent(int cursor) {
             int start = cursor;
 
@@ -152,6 +154,26 @@ namespace PwshPushpin.ScriptReader {
 
             string indent = _buffer.ToString(start, end - start);
 
+            int? change = DraftIndentChange(start, cursor);
+            if (!change.HasValue) {
+                return "";
+            }
+
+            int delta = change.Value;
+            if (delta > 0) {
+                return indent + new string(' ', DraftIndentWidth * delta);
+            }
+
+            int keep = indent.Length;
+
+            for (int n = -DraftIndentWidth * delta; n > 0 && keep > 0 && indent[keep - 1] == ' '; --n) {
+                --keep;
+            }
+
+            return indent.Substring(0, keep);
+        }
+
+        private int? DraftIndentChange(int start, int cursor) {
             // Reuse the editor's tokenization. Only structural braces before
             // the cursor on this line count, including the opening of a hashtable.
             MaybeParseInput();
@@ -170,7 +192,7 @@ namespace PwshPushpin.ScriptReader {
                     // Never change the contents of a multiline string literal.
                     if (token.Kind == TokenKind.StringLiteral || token.Kind == TokenKind.StringExpandable ||
                         token.Kind == TokenKind.HereStringLiteral || token.Kind == TokenKind.HereStringExpandable) {
-                        return "";
+                        return null;
                     }
 
                     if (token.Extent.EndOffset > cursor) {
@@ -185,17 +207,7 @@ namespace PwshPushpin.ScriptReader {
                 }
             }
 
-            if (delta > 0) {
-                return indent + new string(' ', 2 * delta);
-            }
-
-            int keep = indent.Length;
-
-            for (int n = -2 * delta; n > 0 && keep > 0 && indent[keep - 1] == ' '; --n) {
-                --keep;
-            }
-
-            return indent.Substring(0, keep);
+            return delta;
         }
 
         private void ApplyDraft(ConsoleKeyInfo? key, object arg) {

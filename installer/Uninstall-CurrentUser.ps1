@@ -4,6 +4,8 @@ param([version]$Version)
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\Common.ps1"
+. "$PSScriptRoot\SourceTree.ps1"
+
 $directory = Get-PushpinUserDirectory
 if (!$Version) {
     $Version = (Get-PushpinReleaseInfo "$PSScriptRoot\..\PwshPushpin").Version
@@ -29,9 +31,11 @@ if ($destination -in (Get-Module PwshPushpin).ModuleBase) {
 
 # Check the entire file list before deleting anything. Leave unrelated versions intact.
 $null = Get-PushpinModuleDigest $destination
-if (!$PSCmdlet.ShouldProcess($destination, 'Uninstall PwshPushpin for the current user')) {
+if (!$PSCmdlet.ShouldProcess($destination, 'Drain the manager, unregister its logon task and uninstall the current user module')) {
     return
 }
+
+Invoke-PushpinRegistration -Directory $destination -Operation drain
 
 # Check for open modules and read-only files before removing the first file.
 foreach ($name in $installed.Files) {
@@ -43,6 +47,8 @@ foreach ($name in $installed.Files) {
     }
 }
 
+Invoke-PushpinRegistration -Directory $destination -Operation unregister
+
 $folders = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach ($name in $installed.Files) {
     $file = Join-Path $destination $name
@@ -53,8 +59,11 @@ foreach ($name in $installed.Files) {
     }
 }
 
-foreach ($path in @($folders | Sort-Object Length -Descending) + @($destination, $directory)) {
+foreach ($path in @($folders | Sort-Object Length -Descending) + @($destination)) {
     if (![IO.Directory]::GetFileSystemEntries($path).Length) {
         [IO.Directory]::Delete($path, $false)
     }
 }
+
+$tree = [PushpinSourceTree]::new($directory)
+$tree.Release()

@@ -1,4 +1,4 @@
-# PwshPushpin 1.0.0 for Windows x64
+# PwshPushpin for Windows x64
 
 PwshPushpin saves a PowerShell command and its local execution context in one EXE. Run the EXE on the same machine under the Windows account that created it. It can run without the management module, but the recorded PowerShell installation, tools, and other dependencies must still be available.
 
@@ -88,17 +88,155 @@ A patch installed at the recorded path takes effect on the next run. If the engi
 
 `-RunAsAdministrator` records the elevation requirement in the EXE manifest. To use `Invoke-Starter` or the editor's trial keys with such a task, start from an elevated shell.
 
+## Optional prewarming
+
+The standard EXE has no manager client. Enabling prewarm wraps one complete standalone EXE in a single file. The outer launcher reads the saved task as data and tries the selected group. It can start the engine itself if dispatch is unavailable before commitment. It never extracts or launches the embedded EXE. The Compact layer adds about 53 KiB for a matching base or 134 KiB for a published 1.0.0 base, plus the group metadata. The smaller layer reads five embedded resources from the verified base. The batch host reuses the complete execution script already present in the direct runner. The original base retains its size. To change that base, use `-UpdateRuntime` explicitly and save a new file.
+
+```powershell
+$manager = Get-Starter -Manager
+& $manager start
+New-Starter { Get-Date } -Prewarm -OutputFile .\clock.exe
+.\clock.exe
+& $manager status | ConvertFrom-Csv |
+    Select-Object Group, Purpose, Engine, State, ReadyCount, Hits, Miss
+& $manager stop
+```
+
+`start` starts the controller for this desktop or reports matching active settings. Each worker verifies its local reservation against the controller and process identity before reporting readiness. A worker serves exactly one task. The controller replaces it in the background. A slot belongs to a group and an engine, so any number of compatible EXEs can share the default workers. The default is one `pwsh` and one `powershell` worker in task group `1`. A stopped controller has no idle workers. `stop` lets assigned work finish. Running tasks and interactive terminals can delay shutdown.
+
+If a pool cannot start, `start` returns exit code 2 and the other pools can still accept work. Check `State` for each engine. For example, the `Restricted` execution policy can prevent Windows PowerShell from running local script files. Pushpin never changes the policy. Use `& $manager start pwsh` for a PowerShell 7 pool alone.
+
+`StageUs` measures preparation of the last committed assignment in microseconds. For a saved task, `BindUs` covers delivery to the waiting process, `DecodeUs` covers reading and decoding the snapshot and `RestoreUs` covers environment and working-directory restoration. The decoder reports the protected data transfer, Windows data protection call and data parsing separately as `ReadUs`, `UnprotectUs` and `ParseUs`. These intervals include pipe scheduling time. `Busy` counts offers rejected when no standby was available. `Miss` summarizes the latest pool issue. A failed handoff also records `FailureStep`, `FailureReason`, `FailureStepUs` and `FailureTotalUs`. The two times cover the failed step and the whole assignment up to the failure. These fields omit exception messages, task data and paths. They describe the last dispatch failure even after later successes.
+
+### Choose the launcher
+
+| Operation | Effect |
+| --- | --- |
+| `New-Starter { ... } -OutputFile .\task.exe` | Create a standard EXE. |
+| `New-Starter { ... } -Group builds -OutputFile .\task.exe` | Enable prewarm and use the named group. |
+| `Set-Starter .\task.exe -Prewarm -OutputFile .\warm.exe` | Save a prewarm copy with the original task ID and base bytes. |
+| `Set-Starter .\warm.exe -Group 2 -InPlace` | Change only the outer group. The task ID stays the same. |
+| `Set-Starter .\warm.exe -Prewarm:$false -InPlace` | Remove the layer and recover the standalone EXE. |
+| `Invoke-Starter .\task.exe -Prewarm` | Try the manager once and collect a result. |
+| `Invoke-Starter .\warm.exe -Prewarm:$false` | Force ordinary startup for one invocation. |
+| `& $manager run .\task.exe --group builds` | Try a task group with the EXE's own output policy. |
+| `& $manager run .\warm.exe --cold` | Skip the manager for this invocation. |
+
+`Get-Starter .\task.exe` reports the stored `Prewarm` and `Group` fields. The command-line options above belong to the module and manager. Generated EXEs still take no task arguments. Original 1.0.0 EXEs always start normally when called directly. The manager and module also recognize the released 1.0.0 user templates. Rebuilds with different hashes require a matching module for inspection or conversion.
+
+Eligible saved tasks use `Auto` or `Hidden`, a recognized user template, the matching local engine and the same non-elevated Windows sign-in. Current-console requests, independent windows, retained shells, profile loading, direct object streaming and unsupported handle arrangements retain their normal launch paths. `-InSession` stays in the caller. Administrator templates cannot opt into prewarm. A controller in a standard session cannot grant elevation.
+
+A missing, busy, incompatible or unavailable group falls back to a new process before commitment. The manager sends the saved, still-protected session data to its verified worker over the local assignment pipe. The worker uses the same Windows data protection checks and session decoder as an ordinary process. The script and function files remain available to the normal PowerShell file loader. The worker stages the environment and prepares its console before it receives permission to execute. After the client attempts to send that permission, a lost connection reports uncertain completion. Check the side effects before repeating a command. The launcher never automatically replays a committed operation. Use the worker PID and the change in `Hits` to distinguish a real handoff from fallback.
+
+### Wrap and restore an existing EXE
+
+Run these commands from a current module under the Windows account that created the task. The editor checks the base launcher, saved command, launch settings, environment and session data. It does not run the command, rediscover its dependencies or capture the current shell. The original engine and working directory still need to be available at execution.
+
+```powershell
+Get-Starter .\task.exe |
+    Select-Object TaskId, RuntimeId, RuntimeCatalog, BaseDigest, DecoratorTemplate, Group, PrewarmRestriction
+
+# One invocation through a running manager. Leave the old EXE intact.
+Invoke-Starter .\task.exe -Prewarm
+
+# Give a copy its own prewarm client for direct launches, including Explorer.
+Set-Starter .\task.exe -Prewarm -OutputFile .\warm.exe
+Set-Starter .\warm.exe -Prewarm:$false -OutputFile .\standalone.exe
+
+# The original and the recovered EXE have the same SHA-256.
+(Get-FileHash .\task.exe).Hash -ceq (Get-FileHash .\standalone.exe).Hash
+```
+
+Adding, changing or removing the layer preserves the original task ID, runtime ID and complete base file. This also works for a published 1.0.0 user EXE. A separate reference or backup is optional. The old module can inspect and edit the recovered file. It cannot open the wrapped file. An unrecognized rebuild with the same version number does not qualify.
+
+Changing the window policy preserves the task ID. Removing the layer then returns that edited base. An explicit `-UpdateRuntime` selects the current Compact template. A different base creates a new task ID. The existing group and prewarm settings are retained unless explicitly changed.
+
+Use `-RuntimeFrom .\other.exe` to select a recognized current template of the same elevation. The other task's command, engine, snapshot and prewarm settings are ignored. A manifest path such as `-RuntimeFrom .\current\PwshPushpin.psd1` locates a matching sibling template without loading the other module. The loaded library verifies the bytes against its own catalog.
+
+An existing published base can keep its identity during a policy or group edit. The writer refuses to create a new base from an older template. To run a Full task without the manager, use `-Prewarm:$false`.
+
+To keep a separate backup during an in-place edit, choose an unused path and preview the change first.
+
+```powershell
+Set-Starter .\task.exe -InPlace -Prewarm -BackupFile .\before.exe -WhatIf
+Set-Starter .\task.exe -InPlace -Prewarm -BackupFile .\before.exe
+```
+
+The backup is a verified copy of the original bytes and can contain sensitive information. Reapplying the same settings in place leaves the EXE unchanged.
+
+`BaseDigest` is the SHA-256 of the complete standalone file. `RuntimeId` identifies its template. `RuntimeCatalog` indicates which catalog matched. `DecoratorId` identifies the optional outer template. `PrewarmRestriction` describes settings that can prevent a direct handoff. A blank restriction does not guarantee an idle worker. Check the actual process ID and the controller's hit counter. A standard file may still use a worker on an explicit request through `Invoke-Starter` or the manager.
+
+### Start at logon
+
+Both installation methods leave registration off on a clean install unless selected. Choose **Start the prewarm manager at logon for the current user** in setup, set `PUSHPIN_PREWARM=1` for a quiet MSI installation, or add `-Prewarm` to `Install-CurrentUser.ps1`. Use the following commands after installation.
+
+```powershell
+$manager = Get-Starter -Manager
+& $manager register
+& $manager registration
+& $manager unregister
+```
+
+The logon task runs for the registering user in an interactive session at normal privilege. Registration affects future sign-ins. Use `start` or `stop` separately to change the current session. If you disable the task in Windows Task Scheduler, `registration` reports `Disabled`. Upgrades preserve that choice. Run `register` to enable it again. The MSI installs the module for all users. Each user chooses their own logon setting. The matching uninstaller removes its registrations. Use the uninstaller before removing any module directory by hand. Setup leaves your configuration, presets and saved EXEs in place.
+
+### Configure groups
+
+`& $manager config-path` prints the default file under `%LOCALAPPDATA%\PwshPushpin`. Create the directory if necessary. A missing default file uses the built-in task group. This example defines independent task and terminal groups.
+
+```json
+{
+  "idleSeconds": 0,
+  "terminalGroup": "desk",
+  "groups": [
+    { "id": "1", "pwsh": 1, "powershell": 1 },
+    { "id": "builds", "pwsh": 2 },
+    { "id": "desk", "pwsh": 1, "terminal": { "prepareInput": true } }
+  ]
+}
+```
+
+IDs are case-insensitive. Use 1–48 ASCII letters, digits, underscores or hyphens, starting with a letter, digit or underscore. Each group has at least one worker. Counts specify the target number of idle workers. The number of active tasks can exceed that target. The controller limits concurrent preparation across groups. Size the configuration for available memory. `idleSeconds` is the inactivity limit for the whole controller, with `0` keeping it available. Set `pwshPath` to the location of a local `pwsh.exe` if the system installation cannot be discovered.
+
+Validate a configuration before starting. Validation parses group settings and checks paths. Profile and module behavior is checked when workers start. Stop a running controller before changing groups. Wait for active tasks to finish before starting another controller.
+
+```powershell
+& $manager validate --config .\prewarm.json
+& $manager start --config .\prewarm.json
+& $manager terminal --config .\prewarm.json --group desk
+```
+
+A custom configuration path applies to that invocation. For automatic logon and ordinary `terminal` calls, use the default file. `serve` keeps the manager in the foreground for diagnostics. An unavailable terminal group takes the ordinary interactive path. `--cold` always opens a fresh interactive process.
+
+### Prepare an interactive terminal
+
+A group with a `terminal` object accepts interactive `pwsh` requests only. The manager runs in the invoking console and forwards the exit code. Each request supplies its current working directory and refreshed Windows environment. Set `"environment": "inherit"` on the group to use the calling environment, or use `terminal --inherit` for one call. A saved EXE always uses its captured environment. Engine settings that must be present at process startup can force a cold launch.
+
+Add `"preset": "desktop.psd1"` inside `terminal` to customize preparation. Paths in the JSON file resolve against its directory. Paths in the preset resolve against the preset directory. For example, the following preset imports modules during preparation and runs a script after the console is attached.
+
+```powershell
+@{
+    Modules = @('MyModule')
+    Profile = 'Attach'
+    OnAttach = 'Refresh.ps1'
+}
+```
+
+`Profile` accepts `None` (default), `Warm` or `Attach`. Use `ProfileFiles` for an ordered list of local scripts. Otherwise the standard profile paths are used. `Preload` runs after warm profiles. `OnStandby` runs only during prewarming and can return one `[Action]` to invoke after `OnAttach`. `Watch` adds files whose modification invalidates a standby. Set interactive preferences or update history through a trusted hook. The controller has no module-specific startup branches.
+
+Only use trusted presets. Imports, warm profiles and preparation hooks execute when a slot is filled, even if it is never used. This can happen repeatedly. Keep commands that write files, use credentials or depend on a live terminal in the task or an attachment hook. Changes to arbitrary module state, live jobs, external services and network connections remain outside the snapshot guarantee.
+
 ## Capture the right state
 
-`-Snapshot Auto` analyzes the command and the current session without running the task. It selects the lowest tier that can represent the dependencies it detects. Inspect `SnapshotRequest` and `Snapshot` to compare the requested and selected tiers.
+`-Snapshot Auto` analyzes the command and the current session without running the task. It selects the lowest suitable tier from `Light` through `Max`. Inspect `SnapshotRequest` and `Snapshot` to compare the requested and selected tiers.
 
 | Tier | What it adds |
 | --- | --- |
 | `Light` | Process environment, working directory, supported preferences, launch settings, and recognized application paths. |
 | `Medium` | Referenced data, functions, aliases, and file-backed modules. |
 | `Max` | Supported file-backed .NET assemblies and selected simple static fields. |
+| `Full` | All eligible session data, visible functions and aliases, loaded file-backed modules, and supported .NET state, regardless of which commands the task mentions. Explicit selection only. |
 
-Specifying a fixed tier stops creation when a detected dependency requires more. Explicit `Medium` and `Max` also try to capture eligible global data. Dynamic variable lookup can broaden that capture. Dynamic commands and direct calls to `.ps1` scripts generally select `Max` under `Auto`.
+Specifying `Light` or `Medium` stops creation when a detected dependency requires more. Explicit `Medium` and `Max` also try to capture eligible global data. Dynamic variable lookup can broaden that capture. Dynamic commands and direct calls to `.ps1` scripts generally select `Max` under `Auto`.
 
 ```powershell
 $a = @{ Count = 1 }
@@ -130,9 +268,29 @@ This task prints `2` because both variables refer to the same saved container. `
 
 A directly referenced unsupported value can stop creation. Use `-StrictSnapshot` to turn detected snapshot warnings into errors. Static analysis cannot prove that a command will work or identify every dynamic dependency. Create and release live connections, jobs, and similar resources inside the task, or pass plain data instead. A job name in the child refers to that child's own job table.
 
+### Capturing the session with Full
+
+Choose `Full` when the commands needed later are unknown at creation time. This example keeps an unused helper available in the new console.
+
+```powershell
+function Get-WorkspaceLabel { $global:WorkspaceLabel }
+$global:WorkspaceLabel = 'build'
+New-Starter { 'Ready' } -Snapshot Full -WindowMode NewConsole -KeepOpen -OutputFile .\workspace.exe
+$info = Get-Starter .\workspace.exe
+$info | Select-Object Snapshot, VariableCount, SavedFunctions, SavedAliases, RequiredModules, Diagnostics
+```
+
+Run `.\workspace.exe` and enter `Get-WorkspaceLabel` after the task finishes. The helper should print `build`. `-KeepOpen` controls the window lifetime independently of the snapshot.
+
+Full checks task syntax and records the original source. It skips dependency analysis of the task and function bodies. It does not search `PATH`, inspect external scripts, or pin individual application paths. Commands resolve in the restored session. Module and assembly files still undergo integrity checks.
+
+Full copies eligible global and caller data through a shared object graph. It records visible standalone functions and aliases, changes to built-in commands, loaded module files, supported script-module data, and the active export selections. PwshPushpin itself is excluded. A module can run initialization code when the child imports it. Importing unrelated modules can increase startup time.
+
+Session-only modules, closures, live objects, private commands hidden from the recorder, and editor key bindings are outside this guarantee. Recreate any required runtime hooks in the task. Review `Diagnostics` for detected omissions. `-StrictSnapshot` stops creation on these warnings, but cannot establish that two sessions are identical. Full requires an isolated process and can store unused secrets. Keep the EXE private.
+
 ### Files and external programs
 
-PwshPushpin records SHA-256 digests for recognized applications, external script commands, and module files. It verifies those files before starting the engine. After restoring modules, aliases and functions, it checks that each recorded external name still resolves to the expected kind of command and file. This check runs once. A task can change `PATH`, define a function or activate another environment during execution.
+The analyzed tiers record SHA-256 digests for recognized applications, external script commands, and module files. PwshPushpin verifies those files before starting the engine. After restoring modules, aliases and functions, it checks that each recorded external name still resolves to the expected kind of command and file. This check runs once. A task can change `PATH`, define a function or activate another environment during execution.
 
 A module import can bring back an alias that was absent when you recorded the task. An isolated worker can withdraw an ordinary alias that it traced to that import. A remaining conflict stops execution before the task starts. Check `Get-Command <name> -All` in the recording session and regenerate the task after correcting any unintended binding.
 
@@ -236,7 +394,7 @@ New-Starter { $env:PUSHPIN_STAGE = 'review' } -OutputFile .\stage.exe
 Invoke-Starter .\stage.exe -InSession -WhatIf
 ```
 
-The preview inspects the task without applying its environment or running it. Omit `-WhatIf` only when you want those changes. `-InSession` returns script output directly and keeps the caller's interactive preferences.
+`-WhatIf` inspects the task without applying its environment or running it. Omit `-WhatIf` only when you want those changes. `-InSession` returns script output directly and keeps the caller's interactive preferences.
 
 Saved process variables overwrite matching entries. Extra caller entries remain. If a recorded external name resolves differently, the command restores the prior directory and affected environment entries before reporting the conflict. It preserves your aliases and functions. Once the script starts, changes to the environment, directory and explicit `$global:` variables can persist even if the script fails. Ordinary local variables stay in script scope.
 
@@ -326,16 +484,17 @@ PwshPushpin recognizes its own task format and trusted launcher templates for th
 
 ## Runtime and file handling
 
-The Windows x64 launcher uses C# Native AOT. The EXE contains the task, host scripts, snapshot, and PwshPushpin's own `Pushpin.LocalEngine.dll`. Each isolated run starts the recorded local PowerShell executable with `-File` and uses that engine's .NET runtime. A direct run restores state in the task session. A full noninteractive report uses a PowerShell SDK runspace in the child process to collect streams.
+Every new task uses a Compact Windows x64 launcher with the local .NET Framework 4.8 runtime. The optional Native AOT manager is shared across eligible tasks. The templates are pinned to their own module build. The EXE contains the task, host scripts, snapshot, and PwshPushpin's own `Pushpin.LocalEngine.dll`. Each isolated run starts the recorded local PowerShell executable with `-File` and uses that engine's .NET runtime. A direct run restores state in the task session. A full noninteractive report uses a PowerShell SDK runspace in the child process to collect streams.
 
-`Get-Starter` exposes two useful storage and startup details.
+`Get-Starter` exposes the following storage and startup details.
 
+- `VariableCompression` reports `None` or `Deflate`. The Compact writer considers only serialized variable text of at least 64 KiB. It keeps Deflate only if the stored block saves at least 12.5% including its length fields. The writer then applies the normal account protection. The reader checks the expanded size before decoding. Small records keep the original session encoding. Editing the policy of an existing 1.0.0 task preserves its original session data. The script and function source remain readable.
 - `CompactDirect` indicates eligibility for a shorter initialization path. The window and output settings also affect the final choice. Modules, PATH checks, aliases, shadowed variables, or a profile can require full initialization.
-- `TaskStorage` identifies the format 3 payload location. `Resource` uses a reserved 256 KiB Windows resource. Larger payloads use `Container`. A typical EXE is about 6.3 MiB. The total file size limit is 64 MiB.
+- `TaskStorage` identifies the format 3 payload location. Compact always uses `Container`, a variable-length trailer. A published 1.0.0 task may use its reserved `Resource` slot or a trailer. The standalone size limit is 64 MiB. `CompactDirect` describes the session initialization path independently of storage.
 
 The launcher creates a temporary directory for the current account and removes its own known files on completion. A forced shutdown can leave files behind. Files created by the task are never recursively cleaned up. The system's script execution policy still applies. `$PSScriptRoot` and `$PSCommandPath` refer to temporary task files. Resolve persistent relative paths from the saved working directory.
 
-Windows DPAPI protects the process environment and captured data values for the creating user. Command and function text remain readable. Keep tasks, complete reports, and history private. Only run trusted files. The module and generated tasks are unsigned. Template checks and DPAPI do not establish publisher identity. Compatibility with tasks signed after creation has not been verified.
+Windows DPAPI protects the process environment and captured data values for the creating user. Command and function text remain readable. Keep tasks, complete reports, and history private. Only run trusted files. The MSI and generated tasks are unsigned. Template checks and DPAPI do not establish publisher identity. Compatibility with tasks signed after creation has not been verified.
 
 ## Troubleshoot installation
 
@@ -351,7 +510,7 @@ Get-Module PwshPushpin | Select-Object Version, Path
 To select the MSI copy, import its manifest in a new `pwsh -NoProfile` window. Use a fresh process when switching builds because runtime assemblies can stay loaded.
 
 ```powershell
-$manifest = Join-Path $env:ProgramFiles 'PowerShell\Modules\PwshPushpin\1.0.0\PwshPushpin.psd1'
+$manifest = Join-Path $env:ProgramFiles 'PowerShell\Modules\PwshPushpin\1.1.0\PwshPushpin.psd1'
 Import-Module -Name $manifest
 Get-Module PwshPushpin | Select-Object Version, Path
 ```
@@ -369,10 +528,12 @@ If the missing path is deep inside `TEMP`, try a shorter writable temporary dire
 
 ## Uninstall
 
-Confirm the module path, then close sessions using that copy. Saved task EXEs stay in place.
+Confirm the module path, then close sessions using that copy. Saved task EXEs stay in place. Stop the manager and close any attached terminals before removing this copy. Removal waits for active commands and can ask you to retry. User-created configuration files are preserved.
 
-- **Built from source** — In a fresh `pwsh -NoProfile` session at the matching source root, preview removal with `.\installer\Uninstall-CurrentUser.ps1 -WhatIf`. Run it again without `-WhatIf` to remove the matching current-user version. Use `-Version 1.0.0` to select that version explicitly. If the directory contains unexpected files, the uninstaller stops before removing anything.
-- **MSI** — Remove PwshPushpin from **Settings > Apps > Installed apps**. Windows Installer manages only its own files.
+- **Built from source** — In a fresh `pwsh -NoProfile` session at the matching source root, preview removal with `.\installer\Uninstall-CurrentUser.ps1 -WhatIf`. Run it again without `-WhatIf` to remove the matching current-user version. Use `-Version 1.1.0` to select that version explicitly. If the directory contains unexpected files, the uninstaller stops before removing anything.
+- **MSI** — Remove PwshPushpin from **Settings > Apps > Installed apps**. Windows Installer removes the installed files and the matching machine-installation logon tasks.
+
+A source install records which module directories it created in `.source-directories`. Removal keeps pre-existing folders and removes only verified, empty directories after the last version is gone. An older installation without a record can leave empty directories. Windows keeps its own installation history.
 
 ## License
 

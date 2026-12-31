@@ -40,8 +40,9 @@ function Get-PushpinFileList {
     $names = [IO.File]::ReadAllLines("$PSScriptRoot\PackageFiles.txt")
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($name in $names) {
-        if ($name -cnotmatch '^(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:md|ps1|psm1|psd1|json|txt|bin|dll)$' -or
-            !$seen.Add($name)) {
+        $standard = $name -cmatch '^(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:md|ps1|psm1|psd1|json|txt|bin|dll)$'
+        $manager = $name -cin 'Private/Launcher/Pushpin.Controller.exe', 'Private/Launcher/Pushpin.Startup.exe'
+        if ((!$standard -and !$manager) -or !$seen.Add($name)) {
             throw "Invalid module file list entry '$name'."
         }
     }
@@ -143,5 +144,36 @@ function Save-PushpinArtifact {
         Name   = $name
         Bytes  = ([IO.FileInfo]$target).Length
         SHA256 = $hash
+    }
+}
+
+function Invoke-PushpinRegistration {
+    param(
+        [Parameter(Mandatory)][string]$Directory,
+        [Parameter(Mandatory)][ValidateSet('register', 'unregister', 'drain')][string]$Operation
+    )
+
+    $helper = Join-Path $Directory 'Private\Launcher\Pushpin.Startup.exe'
+    if (!(Test-Path -LiteralPath $helper -PathType Leaf)) {
+        throw 'The registration helper is missing. Build the complete module first.'
+    }
+
+    $info = [Diagnostics.ProcessStartInfo]::new($helper)
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $info.RedirectStandardError = $true
+    $info.ArgumentList.Add($Operation)
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $output = $process.StandardOutput.ReadToEndAsync()
+        $errorText = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        if ($process.ExitCode) {
+            throw "Could not $Operation this installation. $($errorText.GetAwaiter().GetResult().Trim())"
+        }
+
+        Write-Verbose $output.GetAwaiter().GetResult().Trim()
+    } finally {
+        $process.Dispose()
     }
 }

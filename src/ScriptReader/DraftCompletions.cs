@@ -3,6 +3,57 @@ using PwshPushpin.ScriptReader.PSReadLine;
 
 namespace PwshPushpin.ScriptReader {
     internal partial class PSConsoleReadLine {
+        private sealed class DraftCompletionPages {
+            private readonly Menu menu;
+            private readonly bool showFooter;
+            private readonly int capacity;
+            private readonly int count;
+            private int page;
+
+            internal DraftCompletionPages(Menu menu, int available) {
+                this.menu = menu;
+                showFooter = menu.Rows > available && available > 1;
+                menu.Rows = Math.Min(menu.Rows, showFooter ? available - 1 : available);
+                capacity = menu.Rows * menu.Columns;
+                count = 1 + (menu.MenuItems.Count - 1) / capacity;
+            }
+
+            internal void Draw() {
+                string footer = showFooter ? $"[{page + 1}/{count}] PgUp/PgDn" : null;
+                menu.DrawMenu(null, menuSelect: true, offset: page * capacity, footer: footer);
+            }
+
+            internal bool Navigate(PSKeyInfo key, bool tabPreviews) {
+                bool tab = tabPreviews && key == Keys.Tab;
+                bool paging = count > 1 && (key == Keys.PageDown || key == Keys.PageUp);
+                if (!tab && !paging) {
+                    return false;
+                }
+
+                if (count > 1) {
+                    page = (page + (key == Keys.PageUp ? count - 1 : 1)) % count;
+                    Draw();
+                }
+
+                return true;
+            }
+        }
+
+        private void ClearDraftCompletions(Menu menu, bool sameSize) {
+            if (sameSize) {
+                menu.Clear();
+                return;
+            }
+
+            // Resizing can move the prompt. Clear only below the last input row.
+            int top = _console.CursorTop + 1 +
+                (ConvertOffsetToPoint(_buffer.Length).Y - ConvertOffsetToPoint(_current).Y);
+            int rows = Math.Min(menu.Rows + menu.ToolTipLines, _console.BufferHeight - top);
+            if (rows > 0) {
+                WriteBlankLines(top, rows);
+            }
+        }
+
         // A passive list is transient. Use the menu renderer's cursor preservation
         // without running MenuCompleteImpl, which would replace the user's text.
         private void ShowDraftCompletions(Menu menu) {
@@ -28,25 +79,10 @@ namespace PwshPushpin.ScriptReader {
                 return;
             }
 
-            bool showFooter = menu.Rows > available && available > 1;
-            if (showFooter) {
-                --available;
-            }
-
-            menu.Rows = Math.Min(menu.Rows, available);
-            int capacity = menu.Rows * menu.Columns;
-            int pages = 1 + (menu.MenuItems.Count - 1) / capacity;
-            int page = 0;
-
             bool tabPreviews = _dispatchTable.TryGetValue(Keys.Tab, out var binding) &&
                 (binding.Action == Complete || binding.Action == PossibleCompletions);
-
-            void DrawPage() {
-                string footer = showFooter ? $"[{page + 1}/{pages}] PgUp/PgDn" : null;
-                menu.DrawMenu(null, menuSelect: true, offset: page * capacity, footer: footer);
-            }
-
-            DrawPage();
+            var pages = new DraftCompletionPages(menu, available);
+            pages.Draw();
 
             try {
                 while (true) {
@@ -55,35 +91,16 @@ namespace PwshPushpin.ScriptReader {
                         return;
                     }
 
-                    bool tab = tabPreviews && key == Keys.Tab;
-                    bool paging = pages > 1 && (key == Keys.PageDown || key == Keys.PageUp);
-                    if ((tab || paging) && SameSize()) {
-                        if (pages == 1) {
-                            continue;
-                        }
-
-                        page = (page + (key == Keys.PageUp ? pages - 1 : 1)) % pages;
-                        DrawPage();
+                    if (SameSize() && pages.Navigate(key, tabPreviews)) {
                         continue;
                     }
 
-                    // Let the normal input loop handle the very same key, including
-                    // Enter, F9 and F10, before anything already waiting behind it.
+                    // Preserve input order when returning control to the editor.
                     PrependQueuedKeys(key);
                     return;
                 }
             } finally {
-                if (SameSize()) {
-                    menu.Clear();
-                } else {
-                    // A resize can move the prompt. Clear only below the last input row.
-                    int top = _console.CursorTop + 1 +
-                        (ConvertOffsetToPoint(_buffer.Length).Y - ConvertOffsetToPoint(_current).Y);
-                    int rows = Math.Min(menu.Rows + menu.ToolTipLines, _console.BufferHeight - top);
-                    if (rows > 0) {
-                        WriteBlankLines(top, rows);
-                    }
-                }
+                ClearDraftCompletions(menu, SameSize());
             }
         }
     }

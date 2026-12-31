@@ -54,6 +54,60 @@ namespace PwshPushpin.Snapshot {
                 return instance;
             }
 
+            private static Assembly FindLoaded(string name, object context) {
+                Assembly match = null;
+                foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies()) {
+                    if (!IgnoreCase.Equals(assembly.GetName().Name, name) ||
+                            !Object.ReferenceEquals(Context(assembly), context)) {
+                        continue;
+                    }
+
+                    if (match != null) {
+                        throw new InvalidDataException("Ambiguous loaded assembly: " + name);
+                    }
+
+                    match = assembly;
+                }
+
+                return match;
+            }
+
+            private static Assembly LoadFromFile(string path, string name, object context) {
+                if (!File.Exists(path)) {
+                    throw new FileNotFoundException("Missing managed assembly: " + name, path);
+                }
+
+                if (Object.ReferenceEquals(context, Default)) {
+                    return Assembly.LoadFrom(path);
+                }
+
+                return (Assembly)Alc.GetMethod("LoadFromAssemblyPath").Invoke(context, new object[] { path });
+            }
+
+            private Assembly Bind(IDictionary file) {
+                string name = Text(file["Name"]);
+                string path = Text(file["File"]);
+                if (!Path.IsPathRooted(path) || !IgnoreCase.Equals(Path.GetExtension(path), ".dll")) {
+                    throw new InvalidDataException("Expected a local managed DLL for " + name);
+                }
+
+                foreach (object dependency in (IEnumerable)Raw(file["Dependencies"])) {
+                    Load(Text(dependency));
+                }
+
+                object context = LoadContext(Text(file["Context"]), (bool)Raw(file["Collectible"]));
+                var chosen = FindLoaded(name, context) ?? LoadFromFile(path, name, context);
+
+                // The CLR can reuse an existing instance. Verify what it actually bound.
+                if (!Object.ReferenceEquals(Context(chosen), context) || !IgnoreCase.Equals(FileOf(chosen), path) ||
+                        !String.Equals(chosen.FullName, Text(file["Identity"]), StringComparison.Ordinal) ||
+                        Id(chosen) != Text(file["Mvid"])) {
+                    throw new InvalidDataException("Assembly binding conflict: " + name);
+                }
+
+                return chosen;
+            }
+
             internal void Load(string key) {
                 if (Bound.Contains(key)) {
                     return;
@@ -64,54 +118,15 @@ namespace PwshPushpin.Snapshot {
                 }
 
                 if (!active.Add(key)) {
-                    return; // CLR can resolve circular file references after both are present.
+                    // The CLR resolves circular references after both files have been loaded.
+                    return;
                 }
 
-                var file = Map(files[key]);
-                string name = Text(file["Name"]), path = Text(file["File"]), contextName = Text(file["Context"]);
-                if (!Path.IsPathRooted(path) || !IgnoreCase.Equals(Path.GetExtension(path), ".dll")) {
-                    throw new InvalidDataException("Expected a local managed DLL for " + name);
+                try {
+                    Bound.Add(key, Bind(Map(files[key])));
+                } finally {
+                    active.Remove(key);
                 }
-
-                foreach (object dep in (IEnumerable)Raw(file["Dependencies"])) {
-                    Load(Text(dep));
-                }
-
-                object context = LoadContext(contextName, (bool)Raw(file["Collectible"]));
-                Assembly chosen = null;
-                foreach (var a in AppDomain.CurrentDomain.GetAssemblies()) {
-                    if (!IgnoreCase.Equals(a.GetName().Name, name) || !Object.ReferenceEquals(Context(a), context)) {
-                        continue;
-                    }
-
-                    if (chosen != null) {
-                        throw new InvalidDataException("Ambiguous loaded assembly: " + name);
-                    }
-
-                    chosen = a;
-                }
-
-                if (chosen == null) {
-                    if (!File.Exists(path)) {
-                        throw new FileNotFoundException("Missing managed assembly: " + name, path);
-                    }
-
-                    if (contextName.Length == 0) {
-                        chosen = Assembly.LoadFrom(path);
-                    } else {
-                        chosen = (Assembly)Alc.GetMethod("LoadFromAssemblyPath").Invoke(context, new object[] { path });
-                    }
-                }
-
-                // Check the actual instance returned by the loader, which can reuse an existing binding.
-                if (!Object.ReferenceEquals(Context(chosen), context) || !IgnoreCase.Equals(FileOf(chosen), path) ||
-                    !String.Equals(chosen.FullName, Text(file["Identity"]), StringComparison.Ordinal) ||
-                    Id(chosen) != Text(file["Mvid"])) {
-                    throw new InvalidDataException("Assembly binding conflict: " + name);
-                }
-
-                Bound.Add(key, chosen);
-                active.Remove(key);
             }
         }
 

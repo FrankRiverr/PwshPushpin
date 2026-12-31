@@ -87,7 +87,8 @@ try {
     }
 } finally {
     foreach ($name in $previous.Keys) {
-        [Environment]::SetEnvironmentVariable($name, $previous[$name])
+        # Preserve the distinction between an absent variable and an empty value.
+        [Environment]::SetEnvironmentVariable($name, ($previous[$name] ?? [NullString]::Value))
     }
 }
 

@@ -8,12 +8,14 @@ Save a PowerShell command as a Windows EXE. Run it later with the working direct
 
 Use 64-bit PowerShell 7.3 or later (`pwsh`) on Windows x64 to manage tasks. The interactive editor also needs ConsoleHost with PSReadLine 2.4.5 loaded. A saved task can [run in Windows PowerShell 5.1](PwshPushpin/GUIDELINES.md#choose-the-powershell-engine).
 
+Every new task uses a Compact x64 launcher and the local [.NET Framework 4.8 runtime](https://learn.microsoft.com/en-us/dotnet/framework/install/on-windows-and-server). The EXE contains its own command, snapshot and runner files. Prewarming is optional. The manager is installed once and shared across eligible tasks.
+
 ### Install the MSI for all users
 
-Use the Windows x64 MSI and its matching `.sha256` file from the same release. Check the publisher separately. To build the installer locally, follow the [release guide](RELEASE.md#build-the-installer).
+Download the Windows x64 MSI and its matching `.sha256` file from the same [GitHub release](https://github.com/FrankRiverr/PwshPushpin/releases). The MSI is unsigned. Confirm the source before checking the file. To build the installer locally, follow the [release guide](RELEASE.md#build-the-installer).
 
 ```powershell
-$package = '.\PwshPushpin-1.0.0-win-x64.msi'
+$package = '.\PwshPushpin-1.1.0-win-x64.msi'
 $digest = Get-Content -LiteralPath "$package.sha256" -Raw -ErrorAction Stop
 $expected = ($digest.Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $package -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) {
@@ -21,7 +23,7 @@ if ((Get-FileHash -LiteralPath $package -Algorithm SHA256 -ErrorAction Stop).Has
 }
 ```
 
-Double-click the verified MSI, review the destination, and choose **Install**. Setup requires administrator approval and installs to `%ProgramFiles%\PowerShell\Modules\PwshPushpin\1.0.0`. To uninstall, open **Settings > Apps > Installed apps**.
+Double-click the verified MSI, review the destination, and choose **Install**. Setup requires administrator approval and installs to `%ProgramFiles%\PowerShell\Modules\PwshPushpin\1.1.0`. Leave **Start the prewarm manager at logon** unchecked for the default installation or check it for the installing user. When logon startup is selected, setup checks for conflicting tasks before starting the installation transaction. To uninstall, open **Settings > Apps > Installed apps**.
 
 ### Build from source for the current user
 
@@ -32,7 +34,7 @@ Double-click the verified MSI, review the destination, and choose **Install**. S
 .\installer\Install-CurrentUser.ps1
 ```
 
-The script uses `PowerShell\Modules\PwshPushpin\1.0.0` under your Windows Documents folder, even when redirected. It needs no administrator rights and stops if that version already exists. Keep the matching checkout for [current-user removal](PwshPushpin/GUIDELINES.md#uninstall).
+Add `-Prewarm` to the install command to register the manager at logon. The script uses `PowerShell\Modules\PwshPushpin\1.1.0` under your Windows Documents folder, even when redirected. It needs no administrator rights and stops if that version already exists. Keep the matching checkout for [current-user removal](PwshPushpin/GUIDELINES.md#uninstall).
 
 ### Verify installation
 
@@ -123,13 +125,45 @@ To time the pair, run it again in the same shell. This replaces `value.txt` and 
 
 Keep both environments installed. The EXEs capture the paths and configuration, while the Python interpreters and files remain on disk. Use `Get-Command python` before recording to check which command PowerShell will run. If a wrapper wins, its own configuration remains an external dependency.
 
+## Use the optional manager
+
+```powershell
+$manager = Get-Starter -Manager
+& $manager start
+New-Starter { Get-Date } -OutputFile .\clock.exe -Prewarm
+.\clock.exe
+& $manager status | ConvertFrom-Csv | Select-Object Group, Engine, ReadyCount, Hits
+& $manager stop
+```
+
+The default group shares one standby per engine across compatible tasks in the same Windows sign-in. Each worker runs once. If the manager is missing or busy, the EXE starts PowerShell directly. After the manager commits to a task, the launcher never retries it automatically. Try `Invoke-Starter .\hello.exe -Prewarm` to request a worker without changing the file.
+
+Use `& $manager register` or `& $manager unregister` to change the logon setting for the current user. See [optional prewarming](PwshPushpin/GUIDELINES.md#optional-prewarming) for grouping, terminal presets, fallback and removal.
+
+### Upgrade an existing 1.0.0 task
+
+Your existing EXEs keep working. Use the original Windows account to edit a task. The following commands create separate copies of a standard user task named `original.exe`.
+
+```powershell
+# Preserve the original task ID and every byte of the standalone base.
+Set-Starter .\original.exe -Prewarm -OutputFile .\compatible.exe
+Set-Starter .\compatible.exe -Prewarm:$false -OutputFile .\recovered.exe
+(Get-FileHash .\original.exe).Hash -ceq (Get-FileHash .\recovered.exe).Hash
+
+# Use the Compact base and issue a new task ID.
+Set-Starter .\original.exe -UpdateRuntime -OutputFile .\small.exe
+Set-Starter .\original.exe -UpdateRuntime -Prewarm -OutputFile .\small-warm.exe
+```
+
+`-Prewarm` alone retains the original size plus the compatibility layer. `-UpdateRuntime` rewrites the base with the current build and retains the recorded command and supported snapshot. Keep the matching module build for future edits. See the [compatibility rules](PwshPushpin/GUIDELINES.md#wrap-and-restore-an-existing-exe).
+
 ## Four public commands
 
 | Command | Purpose |
 | --- | --- |
 | `New-Starter` | Create a task from a script block, the editor, or a custom reader. |
-| `Get-Starter` | Inspect the task, or use `-Command` to read its source without running it. |
-| `Set-Starter` | Change window settings or replace the launcher in an existing task. |
+| `Get-Starter` | Inspect a task, read its source with `-Command`, or locate the manager with `-Manager`. |
+| `Set-Starter` | Change window settings, change the prewarm policy or replace the launcher. |
 | `Invoke-Starter` | Run the task and collect output, environment changes, and exit status. |
 
 Back in the directory containing `hello.exe`, inspect the command and copy it with a different window policy without running either task.
@@ -143,7 +177,7 @@ Each command accepts `-Help` without a task path. Generated EXEs take no task ar
 
 ## What the snapshot covers
 
-`-Snapshot Auto` selects the smallest supported tier for the dependencies the analyzer can see. You can request `Light`, `Medium`, or `Max` explicitly. Creation stops if a known dependency needs a higher tier.
+`-Snapshot Auto` selects the smallest supported tier for the dependencies the analyzer can see. You can request `Light`, `Medium`, `Max` or `Full` explicitly. Creation stops if a known dependency needs a higher tier.
 
 Creation normally inspects the command without running it. A custom reader runs its own code. PwshPushpin checks the effective command for each recorded external name at task entry. A script can then change `PATH` or activate another environment. External programs and files must still be available at run time. Live connections, jobs, and arbitrary module internals cannot be reconstructed reliably.
 

@@ -6,21 +6,17 @@
     <PublishAot>true</PublishAot>
     <OptimizationPreference>Size</OptimizationPreference>
     <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
-    <AssemblyName>Pushpin.Launcher</AssemblyName>
-    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AssemblyName>Pushpin.Controller</AssemblyName>
     <EnableDefaultItems>false</EnableDefaultItems>
-    <DefineConstants>$(DefineConstants);NATIVE_PUSHPIN</DefineConstants>
-    <IlcGenerateWin32Resources>false</IlcGenerateWin32Resources>
+    <DefineConstants>$(DefineConstants);DESKTOP_CONTROLLER</DefineConstants>
     <Stage>$(MSBuildProjectDirectory)\..\lab\build</Stage>
-    <Variant Condition="'$(Variant)'==''">Detached-User</Variant>
     <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Program.cs;Shared\*.cs;Launcher\*.cs" />
+    <Compile Include="$(Stage)\ControllerTemplates.cs;Controller\*.cs;Shared\*.cs;Launcher\*.cs" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
-    <NativeLibrary Include="$(Stage)\$(Variant).res" />
-    <LinkerArg Include="/PDBALTPATH:$(Variant).pdb" />
-    <EmbeddedResource Include="$(Stage)\Pushpin.LocalEngine.dll;$(Stage)\Execute.ps1;$(Stage)\Batch.ps1;$(Stage)\Direct.ps1;$(Stage)\Quick.ps1;Runtime\Debug.ps1">
+    <LinkerArg Include="/PDBALTPATH:Pushpin.Controller.pdb" />
+    <EmbeddedResource Include="$(Stage)\Pushpin.LocalEngine.dll;$(Stage)\Execute.ps1;$(Stage)\Batch.ps1;$(Stage)\Direct.ps1;$(Stage)\Quick.ps1;Runtime\Debug.ps1;Runtime\Wait.ps1;Runtime\Preset.ps1">
       <LogicalName>%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
   </ItemGroup>

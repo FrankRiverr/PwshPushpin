@@ -32,6 +32,59 @@ $medium = New-Starter {
     $another.X + $global:SomeNumber
 } -OutputFile .\medium.exe
 Assert-Snapshot ((Get-Starter $medium).Snapshot -eq 'Medium') 'Auto Medium'
+$__umbrella = @{ Name = '晴天'; Count = 2 }
+$__umbrella.Cycle = $__umbrella
+$otherRef = $__umbrella
+$readByName = 'literal'
+$aliasGraph = New-Starter {
+    $__umbrella.Count += 3
+    $otherRef.Cycle.Count
+    $__umbrella.Name
+    Get-Variable -Name readByName -ValueOnly
+} -OutputFile .\aliases.exe
+$readByName = 'changed'
+$r = Invoke-Starter $aliasGraph.FullName
+Assert-Snapshot ((Get-Starter $aliasGraph).Snapshot -eq 'Medium' -and
+    $r.Complete -and ($r.Output -join '/') -ceq '5/晴天/literal' -and $__umbrella.Count -eq 2) 'cyclic references and literal variable lookup'
+
+# Dot-sourcing switches this caller to dictionary-backed locals.
+[IO.File]::WriteAllText("$Root\scope-helper.ps1", "function Get-FixtureText { 'scope' }")
+$project = 'outer'
+& {
+    . "$Root\scope-helper.ps1"
+    $project = 'demo'
+    $file = New-Starter {
+        $env:PUSHPIN_DEMO = $project
+        "Hello $project"
+    } -OutputFile .\hello.exe
+    $project = 'changed'
+
+    $info = Get-Starter $file
+    Assert-Snapshot ($info.Snapshot -eq 'Medium' -and $info.VariableCount -eq 1) 'Missing caller variable after dot-sourcing'
+    $lines = @(& $file.FullName)
+    Assert-Snapshot ($LASTEXITCODE -eq 0 -and ($lines -join '') -ceq 'Hello demo') 'Direct output from nested caller'
+
+    $result = Invoke-Starter $file.FullName
+    $change = @($result.EnvironmentChanges | Where-Object Name -eq 'PUSHPIN_DEMO')
+    Assert-Snapshot ($result.Complete -and $result.ExitCode -eq 0 -and ($result.Output -join '') -ceq 'Hello demo' -and
+        $change.Count -eq 1 -and $change[0].After -ceq 'demo' -and !(Test-Path Env:PUSHPIN_DEMO) -and
+        $project -ceq 'changed') 'Nested caller snapshot or environment isolation'
+}
+
+& {
+    Set-Variable -Name project -Value 'dynamic'
+    $file = New-Starter { $project; $script:project } -OutputFile .\scopes.exe
+    $result = Invoke-Starter $file.FullName
+    Assert-Snapshot ($result.Complete -and ($result.Output -join '/') -ceq 'dynamic/outer') 'Dynamic local shadowing script scope'
+}
+
+Assert-Snapshot ($project -ceq 'outer') 'Nested capture changed the parent'
+
+$localAssignment = New-Starter {
+    $inside = 9
+    $inside
+} -OutputFile .\assigned.exe
+Assert-Snapshot ((Get-Starter $localAssignment).Snapshot -eq 'Light') 'assignment inside a command does not require external data'
 $global:SomeNumber = 10
 $r = Invoke-Starter $medium.FullName
 Assert-Snapshot ($r.Complete -and $r.Output[0] -eq 38 -and $record.X -eq 12 -and $global:SomeNumber -eq 10) "Reference mismatch $($r.Errors)"

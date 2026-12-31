@@ -8,6 +8,11 @@ Invoke-Starter -Help
 .PARAMETER Path
 Path to a saved Pushpin EXE. By default the task runs in
 a separate PowerShell process with its recorded environment.
+.PARAMETER Prewarm
+Try the local manager for this invocation, including trusted 1.0.0 tasks.
+Use -Prewarm:$false to force ordinary startup. By default use the saved policy.
+.PARAMETER Group
+Select the task group for this run and enable prewarm. Leaves the EXE unchanged.
 .PARAMETER StandardInput
 Send a UTF-8 string or a byte array to standard input.
 Use Auto or Hidden mode. This does not add arguments.
@@ -34,7 +39,8 @@ Changes to the environment, location and explicit globals
 can persist even on failure. Use this switch alone with
 the path. Requires a compatible same-engine Auto or Current
 task without KeepOpen, profiles, elevation or explicit exit.
-Use isolation for saved module, function or DLL bindings.
+Use isolation for Full snapshots or saved module, function
+or DLL bindings.
 A conflicting command stops the task before it starts and
 restores the previous directory and environment entries.
 .PARAMETER WhatIf
@@ -62,6 +68,7 @@ param(
     [Parameter(Position = 0, ParameterSetName = 'Help')][string]$Path,
     [Parameter(Position = 1)][AllowNull()][AllowEmptyString()][object]$StandardInput,
     [ValidateSet('Auto', 'Current', 'Hidden', 'NewConsole', 'NewWindow')][string]$WindowMode,
+    [switch]$Prewarm, [ValidateNotNullOrEmpty()][string]$Group,
     [switch]$CreateWindow, [switch]$KeepOpen, [switch]$Replay, [switch]$InSession,
     [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
 )
@@ -85,7 +92,7 @@ $script:PushpinRoot = [IO.Path]::GetFullPath("$PSScriptRoot\..\..")
 $file = Resolve-PushpinPath $Path
 $package = Read-PushpinPackage $file
 if ($InSession) {
-    foreach ($flag in 'StandardInput', 'WindowMode', 'CreateWindow', 'KeepOpen', 'Replay') {
+    foreach ($flag in 'Prewarm', 'Group', 'StandardInput', 'WindowMode', 'CreateWindow', 'KeepOpen', 'Replay') {
         if ($PSBoundParameters.ContainsKey($flag)) {
             throw "Cannot combine -InSession and -$flag."
         }
@@ -99,6 +106,7 @@ if ($InSession) {
     return
 }
 
+$targetGroup = Resolve-PushpinGroup $PSBoundParameters $package.Group $package.Data.Administrator
 if (!$PSCmdlet.ShouldProcess($file, 'Run isolated Pushpin task')) {
     return
 }
@@ -122,7 +130,7 @@ if ($PSBoundParameters.ContainsKey('StandardInput')) {
 }
 
 # Trust only this module's runtime. Never load the target as an assembly.
-$receipt = [PwshPushpin.Runtime.RuntimeHost]::Run($package, $policy.Mode, $policy.Keep, $true, $payload, $text)
+$receipt = [PwshPushpin.Runtime.RuntimeHost]::RunManaged($package, $policy.Mode, $policy.Keep, $true, $payload, $text, $targetGroup)
 $xml = [PwshPushpin.Runtime.ReportWriter]::Compose($receipt, $package, $file)
 $result = [Management.Automation.PSSerializer]::Deserialize($xml)
 $global:LASTEXITCODE = $receipt.Code

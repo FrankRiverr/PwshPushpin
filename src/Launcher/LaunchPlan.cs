@@ -1,49 +1,85 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 
 namespace PwshPushpin.Runtime {
+    internal enum LaunchOutput {
+        Inherit, Result, Objects
+    }
+
     internal sealed class LaunchPlan {
         internal readonly Package Package;
         internal readonly string Mode;
         internal readonly bool KeepOpen;
-        internal readonly bool Capture;
         internal readonly bool Batch;
-
         internal readonly byte[] Input;
+        internal readonly bool TextInput;
         internal readonly string Runner;
+        private readonly LaunchOutput output;
 
-        private readonly bool textInput;
-        private readonly bool objects;
+        internal bool Capture { get { return output == LaunchOutput.Result; } }
+        internal bool Objects { get { return output == LaunchOutput.Objects; } }
 
-        internal LaunchPlan(Package package, string mode, bool retain, bool capture,
-            byte[] input, bool textInput, bool objects) {
+        internal static LaunchOutput OutputFor(Package package, bool redirected) {
+            if (redirected && package.Data.OutputMode == "Result") {
+                return LaunchOutput.Result;
+            }
+
+            if (redirected && !IsInteractive(package.WindowMode) && package.Data.OutputMode == "Object") {
+                return LaunchOutput.Objects;
+            }
+
+            return LaunchOutput.Inherit;
+        }
+
+        internal static LaunchPlan ForTask(Package package, LaunchOutput output) {
+            return new LaunchPlan(package, package.WindowMode, package.KeepOpen, output, null, false);
+        }
+
+        internal static LaunchPlan ForInvocation(Package package, string mode, bool retain,
+                bool capture, byte[] input, bool text) {
+            var output = capture ? LaunchOutput.Result : LaunchOutput.Inherit;
+            return new LaunchPlan(package, mode, retain, output, input, text);
+        }
+
+#if DESKTOP_CONTROLLER
+        internal static LaunchPlan ForDispatch(Package package, string mode, bool batch, bool text) {
+            return ForInvocation(package, mode, false, batch, null, text);
+        }
+#endif
+
+        private LaunchPlan(Package package, string mode, bool retain, LaunchOutput output,
+                byte[] input, bool textInput) {
             Package.ValidatePolicy(mode, retain);
             if (IsInteractive(mode) && input != null) {
                 throw new InvalidOperationException("An interactive task uses the console.");
             }
 
-            if (package.Data.Administrator &&
-                !new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)) {
-                throw new UnauthorizedAccessException("The task requires an elevated caller. No task was started.");
+            if (package.Data.Administrator) {
+                RequireAdministrator();
             }
 
             Package = package;
             Mode = mode;
             KeepOpen = retain;
-            Capture = capture;
-
+            this.output = output;
             Input = input;
-            this.textInput = textInput;
-            this.objects = objects;
-            Batch = capture && !IsInteractive(mode);
+            TextInput = textInput;
+            Batch = Capture && !IsInteractive(mode);
 
             var task = package.Data;
-            bool quick = task.Compact && !capture && !retain && mode != "NewWindow" && !task.LoadProfile;
+            bool quick = task.Compact && !Capture && !retain && mode != "NewWindow" && !task.LoadProfile;
             Runner = Batch ? "Batch.ps1" : quick ? "Quick.ps1" : "Direct.ps1";
+        }
+
+        private static void RequireAdministrator() {
+            using (var identity = WindowsIdentity.GetCurrent()) {
+                if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) {
+                    throw new UnauthorizedAccessException("The task requires an elevated caller. No task was started.");
+                }
+            }
         }
 
         internal static bool IsInteractive(string mode) {
@@ -57,11 +93,8 @@ namespace PwshPushpin.Runtime {
                 }
 
                 using (var inputFile = File.OpenRead(file.Key)) {
-                    using (var hash = SHA256.Create()) {
-                        var actual = BitConverter.ToString(hash.ComputeHash(inputFile)).Replace("-", "");
-                        if (actual != file.Value) {
-                            throw new InvalidDataException("Pushpin dependency changed: " + file.Key + ". Regenerate the task.");
-                        }
+                    if (TaskDigest.FromStream(inputFile) != file.Value) {
+                        throw new InvalidDataException("Pushpin dependency changed: " + file.Key + ". Regenerate the task.");
                     }
                 }
             }
@@ -104,7 +137,7 @@ namespace PwshPushpin.Runtime {
         private string Arguments(string root) {
             // A batch profile belongs to the executing runspace, never both hosts.
             var args = new StringBuilder("-NoLogo");
-            if (objects) {
+            if (Objects) {
                 args.Append(" -OutputFormat XML");
             }
 
@@ -116,7 +149,7 @@ namespace PwshPushpin.Runtime {
                 args.Append(" -NoExit");
             }
 
-            args.Append(" -File \"").Append(Path.Combine(root, "Run.ps1")).Append("\"");
+            args.Append(" -File \"").Append(Path.Combine(root, "Run.ps1")).Append('"');
             args.Append(" -TaskId ").Append(Package.TaskId).Append(" -Mode ").Append(Mode);
             args.Append(" -SessionKey ").Append(Package.SessionKey);
 
@@ -128,7 +161,7 @@ namespace PwshPushpin.Runtime {
                 args.Append(" -Echo");
             }
 
-            if (textInput) {
+            if (TextInput) {
                 args.Append(" -TextInput");
             }
 

@@ -6,7 +6,7 @@ if ($env:TEMP -ne "$Root\temp" -or $PWD.Path -ne "$Root\任务 dir") {
 }
 
 $env:PSModulePath = "$Root\模块;$PSHOME\Modules"
-$source = @{Base = 40 }
+$source = @{ Base = 40 }
 
 $shared = $source
 
@@ -24,7 +24,7 @@ $task = {
 foreach ($engine in 'pwsh', 'powershell') {
     $direct = New-Starter $task -Engine $engine -OutputFile ".\$engine-direct.exe"
     $meta = Get-Starter $direct
-    if (!$meta.CompactDirect -or $meta.TaskStorage -ne 'Resource') {
+    if (!$meta.CompactDirect -or $meta.TaskStorage -ne 'Container') {
         throw "No direct plan for $engine"
     }
 

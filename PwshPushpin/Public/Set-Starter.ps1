@@ -4,7 +4,7 @@
     Change a saved task's window settings or update its launcher.
     .DESCRIPTION
     Set-Starter [-Path] <file.exe> -OutputFile <copy.exe> <changes>
-    Set-Starter [-Path] <file.exe> -InPlace <changes>
+    Set-Starter [-Path] <file.exe> -InPlace [-BackupFile <original.exe>] <changes>
     Set-Starter -Help
     .PARAMETER Path
     Path to an existing, recognized Pushpin EXE.
@@ -13,6 +13,9 @@
     option or -InPlace.
     .PARAMETER InPlace
     Replace the original EXE after verifying the new file.
+    .PARAMETER BackupFile
+    With -InPlace, keep a byte-for-byte copy of the input at an
+    unused EXE path. The backup retains the original task ID.
     .PARAMETER WindowMode
     Save a new launch mode. Auto follows the launch context.
     Current shares the console. Hidden runs noninteractively.
@@ -26,8 +29,21 @@
     NewConsole or NewWindow. If needed, -KeepOpen alone
     switches to NewConsole. Use -KeepOpen:$false to disable.
     .PARAMETER UpdateRuntime
-    Use this module's launcher. A different launcher gives
+    Use this module's standalone base. A different base gives
     the task a new ID. The script and snapshot are preserved.
+    .PARAMETER RuntimeFrom
+    Use a matching current base from a recognized EXE or from templates
+    beside PwshPushpin.psd1. The elevation policy must match. A different
+    base changes the task ID and keeps the saved command and snapshot.
+    An existing published base can stay in place. Creating another
+    published base is unsupported. Do not combine with -UpdateRuntime.
+    .PARAMETER Prewarm
+    Add a prewarm layer around the existing standalone EXE.
+    Use -Prewarm:$false to remove it. This restores the exact base
+    bytes unless you also change the window policy or base runtime.
+    Adding and removing this layer preserve the task ID.
+    .PARAMETER Group
+    Select a task group and enable prewarm. A group-only change keeps the task ID.
     .PARAMETER WhatIf
     Check the input and preview the destination without writing.
     .PARAMETER Confirm
@@ -40,6 +56,12 @@
     Set-Starter .\demo.exe -InPlace -WindowMode Hidden -WhatIf
     .EXAMPLE
     Set-Starter .\demo.exe -InPlace -UpdateRuntime
+    .EXAMPLE
+    Set-Starter .\demo.exe -Prewarm -OutputFile .\warm.exe
+    .EXAMPLE
+    Set-Starter .\demo.exe -InPlace -Prewarm -BackupFile .\original.exe
+    .EXAMPLE
+    Set-Starter .\warm.exe -Prewarm:$false -OutputFile .\restored.exe
     .NOTES
     Specify at least one change. This command returns a FileInfo.
     Use New-Starter to change the script or capture a new environment.
@@ -51,7 +73,11 @@
         [Parameter(Position = 0, ParameterSetName = 'Help')][string]$Path,
         [Parameter(Mandatory, ParameterSetName = 'Copy')][string]$OutputFile,
         [Parameter(Mandatory, ParameterSetName = 'Replace')][switch]$InPlace,
+        [Parameter(ParameterSetName = 'Replace')]
+        [ValidateNotNullOrEmpty()][string]$BackupFile,
+        [ValidateNotNullOrEmpty()][string]$RuntimeFrom,
         [ValidateSet('Auto', 'Current', 'Hidden', 'NewConsole', 'NewWindow')][string]$WindowMode,
+        [switch]$Prewarm, [ValidateNotNullOrEmpty()][string]$Group,
         [switch]$CreateWindow, [switch]$KeepOpen, [switch]$UpdateRuntime,
         [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
     )
@@ -62,38 +88,29 @@
     }
 
     $ErrorActionPreference = 'Stop'
-    if (!$PSBoundParameters.ContainsKey('WindowMode') -and !$PSBoundParameters.ContainsKey('KeepOpen') -and
-        !$CreateWindow -and !$UpdateRuntime) {
-        throw 'Select a window policy or specify -UpdateRuntime.'
-    }
+    $paths = Resolve-PushpinEditPaths $PSBoundParameters
+    $edit = [PwshPushpin.Runtime.PackageEdit]::new($paths.Original, [bool]$InPlace)
+    $source = Confirm-PushpinPackage $edit.Source
+    $policy = Resolve-PushpinPolicy $PSBoundParameters $source.WindowMode $source.KeepOpen
+    $selection = Resolve-PushpinLauncher $source $PSBoundParameters
 
-    $original = Resolve-PushpinPath $Path
-    $package = Read-PushpinPackage $original
-    $policy = Resolve-PushpinPolicy $PSBoundParameters $package.WindowMode $package.KeepOpen
-    $file = if ($InPlace) {
-        $original
-    } else {
-        Resolve-PushpinPath $OutputFile
-    }
-
-    if (!$InPlace -and [IO.File]::Exists($file)) {
-        throw 'Choose an unused output path. To replace the original, specify -InPlace.'
-    }
-
-    $operation = if ($UpdateRuntime) {
-        'Update Pushpin runtime'
-    } else {
-        'Save Pushpin window policy'
-    }
-
-    if ($PSCmdlet.ShouldProcess($file, $operation)) {
-        if ($UpdateRuntime) {
-            $image = Get-PushpinTemplate $package.Data.Administrator
-            if ($package.RuntimeId -cne [PwshPushpin.Runtime.Package]::Digest($image)) {
-                $package = [PwshPushpin.Runtime.Package]::Create($image, $package.Data, $policy.Mode, $policy.Keep)
-            }
+    if ($selection.Group) {
+        $restriction = Get-PushpinPrewarmRestriction $source.Data $policy.Mode $policy.Keep
+        if ($restriction) {
+            Write-Warning $restriction
         }
-
-        Write-PushpinPackage $package $file $policy -Replace:$InPlace
     }
+
+    $action = Get-PushpinEditAction $selection $paths.Backup
+    if (!$PSCmdlet.ShouldProcess($paths.Output, $action)) {
+        return
+    }
+
+    $package = New-PushpinEditedPackage $edit $selection $policy
+    if ($InPlace -and $edit.Unchanged($package, $policy.Mode, $policy.Keep)) {
+        $edit.Commit($null, $paths.Backup)
+        return [IO.FileInfo]::new($paths.Output)
+    }
+
+    Write-PushpinPackage $package $paths.Output $policy -Replace:$InPlace -Edit $edit -BackupFile $paths.Backup
 }

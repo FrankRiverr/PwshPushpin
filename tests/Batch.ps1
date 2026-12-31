@@ -62,7 +62,7 @@ Confirm-Result ((Get-Module PwshPushpin).Path.StartsWith("$Root\模块\PwshPushp
 Confirm-Result (((Get-Module PwshPushpin).ExportedCommands.Keys | Sort-Object) -join ',' -eq 'Get-Starter,Invoke-Starter,New-Starter,Set-Starter') 'public API'
 Confirm-Result ($info.PSObject.TypeNames[0] -ceq 'PwshPushpin.Info' -and $info.PushpinPath -ceq $exe.FullName) 'task identity'
 Confirm-Result (!(Get-Command Read-ScriptDraft, Get-PushpinPlan, Get-PushpinOutcome, Read-PushpinPackage, Get-SessionEnvironmentSnapshot, Save-CommandBindings -ListImported -ErrorAction Ignore)) 'private helpers'
-Confirm-Result ($info.FormatVersion -eq 3 -and $info.TaskStorage -eq 'Resource' -and $info.Engine -eq "$PSHOME\pwsh.exe" -and !$info.LoadProfile -and $info.WindowMode -eq 'Auto') 'engine and defaults'
+Confirm-Result ($info.FormatVersion -eq 3 -and $info.TaskStorage -eq 'Container' -and $info.Engine -eq "$PSHOME\pwsh.exe" -and !$info.LoadProfile -and $info.WindowMode -eq 'Auto') 'engine and defaults'
 Confirm-Result (!$info.Environment -and !$info.Script -and !$info.Command) 'summary'
 Confirm-Result ((Get-Starter $exe -Command) -ceq $task.ToString()) 'exact script text'
 $raw = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($exe.FullName))
@@ -141,48 +141,21 @@ Confirm-Result (!(Test-Path .\unexpected.txt)) 'management does not execute'
 
 foreach ($area in 'launcher', 'format', 'marker', 'command', 'data', 'header', 'padding', 'checksum', 'policy') {
     $bytes = [IO.File]::ReadAllBytes($exe.FullName)
-    $slot = [PwshPushpin.Runtime.Package]::ResourceOffset($bytes)
-    if ($slot -le 0) {
-        throw 'Missing task resource.'
-    }
-
-    $taskEnd = $slot + 48 + [BitConverter]::ToInt32($bytes, $slot + 40)
+    $end = $bytes.Length - 16
+    $dataLength = [BitConverter]::ToInt32($bytes, $end)
+    $policyLength = [BitConverter]::ToInt32($bytes, $end + 4)
+    $taskEnd = $end - $policyLength
+    $start = $taskEnd - $dataLength
     $at = switch ($area) {
-        'launcher' {
-            500
-        }
-
-        'format' {
-            $slot + 48
-        }
-
-        'marker' {
-            $slot
-        }
-
-        'command' {
-            $slot + 128
-        }
-
-        'data' {
-            $taskEnd - 30
-        }
-
-        'header' {
-            $slot + 40
-        }
-
-        'padding' {
-            $slot + 262143
-        }
-
-        'checksum' {
-            $taskEnd + 4
-        }
-
-        'policy' {
-            $taskEnd + 32 + 4
-        }
+        'launcher' { 500 }
+        'format' { $start }
+        'marker' { $end + 8 }
+        'command' { $start + 80 }
+        'data' { $taskEnd - 30 }
+        'header' { $end }
+        'padding' { $start - 1 }
+        'checksum' { $taskEnd + 4 }
+        'policy' { $taskEnd + 36 }
     }
 
     $bytes[$at] = $bytes[$at] -bxor 1

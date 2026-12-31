@@ -6,45 +6,45 @@ using System.Text;
 using System.Threading.Tasks;
 
 namespace PwshPushpin.Runtime {
-    public sealed class Receipt {
-        public int Code;
-        public string Report, Message, Mode;
-        public byte[] Output, Error;
-        public bool Retained;
-    }
-
     public static class RuntimeHost {
+        internal const int DrainTimeoutMs = 3000;
+        internal const string DrainTimeoutMessage = "The task left its output streams open.";
+
         public static Receipt Run(Package p, string mode, bool retain, bool capture, byte[] input, bool text) {
-            return Run(p, mode, retain, capture, input, text, false);
+            return Run(LaunchPlan.ForInvocation(p, mode, retain, capture, input, text), p.Group);
         }
 
-        internal static Receipt Run(Package p, string mode, bool retain, bool capture, byte[] input, bool text, bool objects) {
-            var plan = new LaunchPlan(p, mode, retain, capture, input, text, objects);
-            var result = new Receipt { Code = 1, Mode = mode };
+        public static Receipt RunManaged(Package p, string mode, bool retain, bool capture, byte[] input, bool text, string group) {
+            string target = String.IsNullOrEmpty(group) ? null : PrewarmGroup.Normalize(group);
+            return Run(LaunchPlan.ForInvocation(p, mode, retain, capture, input, text), target);
+        }
 
-            using (var session = new SessionDirectory()) {
-                try {
-                    plan.VerifyDependencies();
-                    session.Prepare(plan);
-                    var info = plan.CreateStartInfo(session.Root);
+        internal static Receipt Run(LaunchPlan plan, string group) {
+            var result = new Receipt(plan.Mode);
 
-                    using (var child = WindowsConsole.Start(info, mode)) {
-                        RunChild(child, plan, session, result);
-                        ReadReport(session.ReportPath, p.TaskId, result);
-                        VerifyResult(child, plan, result);
-                        result.Retained = retain;
-                    }
-                } catch (Exception ex) {
-                    result.Code = 1;
-                    result.Report = null;
-                    result.Message = ex.Message;
+            try {
+                plan.VerifyDependencies();
+                IStarter starter = new StandaloneStarter();
+#if !STANDARD_PUSHPIN
+                if (group != null) {
+                    starter = new PrewarmDecorator(starter, new PrewarmClient(group));
                 }
+#endif
+                starter.Execute(plan, result);
+            } catch (Exception ex) {
+                result.Fail(ex);
             }
 
             return result;
         }
 
-        private static void RunChild(Process child, LaunchPlan plan, SessionDirectory session, Receipt result) {
+        internal static void Finish(Process child, LaunchPlan plan, SessionDirectory session, Receipt result) {
+            ReadReport(session.ReportPath, plan.Package.TaskId, result);
+            VerifyResult(child, plan, result);
+            result.Retained = plan.KeepOpen;
+        }
+
+        internal static void RunChild(Process child, LaunchPlan plan, SessionDirectory session, Receipt result) {
             // Drain both pipes before writing input. The child can fill either pipe while reading.
             var output = plan.Batch ? Drain(child.StandardOutput.BaseStream) : null;
             var error = plan.Batch ? Drain(child.StandardError.BaseStream) : null;
@@ -53,7 +53,7 @@ namespace PwshPushpin.Runtime {
                     try {
                         target.Write(plan.Input, 0, plan.Input.Length);
                     } catch (IOException) {
-                        /* The task may close its input early. */
+                        // The task may close its input early.
                     }
                 }
             }
@@ -63,12 +63,11 @@ namespace PwshPushpin.Runtime {
                 return;
             }
 
-            if (!Task.WaitAll(new Task[] { output, error }, 3000)) {
-                throw new IOException("The task left its output streams open.");
+            if (!Task.WaitAll(new Task[] { output, error }, DrainTimeoutMs)) {
+                throw new IOException(DrainTimeoutMessage);
             }
 
-            result.Output = output.GetAwaiter().GetResult();
-            result.Error = error.GetAwaiter().GetResult();
+            result.CaptureStreams(output.GetAwaiter().GetResult(), error.GetAwaiter().GetResult());
         }
 
         private static void WaitForCompletion(Process child, LaunchPlan plan, SessionDirectory session) {
@@ -122,8 +121,7 @@ namespace PwshPushpin.Runtime {
                         throw new InvalidDataException("Incomplete task report.");
                     }
 
-                    result.Code = code;
-                    result.Report = report;
+                    result.Record(code, report);
                 }
             }
         }

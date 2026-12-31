@@ -38,8 +38,8 @@
             Module = $Context.BoundModule
             Path   = $null
         })
-    Save-CommandBindings $task $ast $references
-    $task.Variables = Get-PushpinVariableData $task $Context.Frames $references $Context.Snapshot
+    Save-CommandBindings $task $ast $references -Full:($Context.Snapshot -eq 'Full')
+    $task.Variables = Get-PushpinVariableData $task $Context.Caller $references $Context.Snapshot
 
     if ($Context.LoadProfile) {
         Add-PushpinDiagnostic $task 'Profiles run at launch and may change the recorded session.'
@@ -56,5 +56,6 @@
     }
 
     $template = Get-PushpinTemplate $task.Administrator
-    [PwshPushpin.Runtime.Package]::Create($template, $task, $Context.Policy.Mode, $Context.Policy.Keep)
+    $base = [PwshPushpin.Runtime.Package]::Create($template, $task, $Context.Policy.Mode, $Context.Policy.Keep)
+    Set-PushpinLayer $base $Context.Group
 }

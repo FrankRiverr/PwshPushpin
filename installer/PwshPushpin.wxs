@@ -11,6 +11,7 @@
     <Property Id="ARPNOMODIFY" Value="1" />
     <Property Id="PUSHPIN_RELEASE" Value="$(var.ModuleVersion)" />
     <Property Id="PUSHPIN_PAYLOAD_SHA256" Value="$(var.Digest)" />
+    <Property Id="PUSHPIN_PREWARM" Secure="yes" />
     <Property Id="PUSHPIN_EXISTING" Secure="yes">
       <DirectorySearch Id="ExistingModule" Path="[ProgramFiles64Folder]PowerShell\Modules\PwshPushpin" Depth="1">
         <FileSearch Id="ExistingManifest" Name="PwshPushpin.psd1" />
@@ -19,6 +20,27 @@
     <Launch Condition="Installed OR VersionNT64" Message="PwshPushpin requires 64-bit Windows." />
     <Launch Condition="Installed OR WIX_UPGRADE_DETECTED OR NOT PUSHPIN_EXISTING OR ACTION = &quot;ADMIN&quot;"
             Message="An unmanaged PwshPushpin module was found in Program Files. Move the existing copy out of PowerShell\Modules before installing this package." />
+    <Launch Condition="NOT PUSHPIN_PREWARM OR PUSHPIN_PREWARM = &quot;1&quot; OR PUSHPIN_PREWARM = &quot;0&quot;"
+            Message="Set PUSHPIN_PREWARM to 1 to register at logon or 0 to skip registration." />
+    <Launch Condition="NOT RollbackDisabled OR ACTION = &quot;ADMIN&quot;" Message="Enable Windows Installer rollback before installing or removing PwshPushpin." />
+    <Binary Id="PushpinLoginTool" SourceFile="$(var.RegistrationExe)" />
+    <CustomAction Id="CheckPushpinLogin" BinaryRef="PushpinLoginTool" ExeCommand="check-login &quot;[UserSID]&quot;"
+                  Execute="immediate" Return="check" />
+    <CustomAction Id="DrainPushpin" BinaryRef="PushpinLoginTool" ExeCommand="msi drain"
+                  Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="RegisterPushpin" BinaryRef="PushpinLoginTool" ExeCommand="msi install &quot;[UserSID]&quot;"
+                  Execute="commit" Impersonate="no" Return="check" />
+    <CustomAction Id="MigratePushpin" BinaryRef="PushpinLoginTool" ExeCommand="msi install"
+                  Execute="commit" Impersonate="no" Return="check" />
+    <CustomAction Id="RemovePushpin" BinaryRef="PushpinLoginTool" ExeCommand="msi remove"
+                  Execute="commit" Impersonate="no" Return="check" />
+    <InstallExecuteSequence>
+      <Custom Action="CheckPushpinLogin" Before="InstallInitialize" Condition="NOT Installed AND PUSHPIN_PREWARM = &quot;1&quot;" />
+      <Custom Action="DrainPushpin" Before="RemoveFiles" Condition="Installed AND (REMOVE = &quot;ALL&quot; OR REINSTALL)" />
+      <Custom Action="RegisterPushpin" After="InstallFiles" Condition="NOT Installed AND PUSHPIN_PREWARM = &quot;1&quot;" />
+      <Custom Action="MigratePushpin" After="RegisterPushpin" Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND NOT (PUSHPIN_PREWARM = &quot;1&quot;)" />
+      <Custom Action="RemovePushpin" After="MigratePushpin" Condition="REMOVE = &quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="POWERSHELLDIR" Name="PowerShell">
         <Directory Id="MODULESDIR" Name="Modules">
@@ -56,8 +78,9 @@
         <Control Id="Title" Type="Text" X="18" Y="13" Width="348" Height="25" Text="{\Heading}PwshPushpin $(var.ModuleVersion)" Transparent="yes" />
         <Control Id="Intro" Type="Text" X="18" Y="46" Width="345" Height="30" Text="Install the PowerShell module for all users. Requires x64 PowerShell 7.3 or later. The interactive editor also needs PSReadLine 2.4.5." />
         <Control Id="Location" Type="Text" X="18" Y="82" Width="345" Height="30" Text="Destination: [INSTALLFOLDER]" />
-        <Control Id="Note" Type="Text" X="18" Y="116" Width="345" Height="42" Text="Close existing PowerShell sessions before upgrading. A current-user installation can take precedence. Setup leaves that installation and your profiles untouched." />
-        <Control Id="Help" Type="Text" X="18" Y="162" Width="345" Height="25" Text="After installation, open a new pwsh and run New-Starter -Help." />
+        <Control Id="Note" Type="Text" X="18" Y="110" Width="345" Height="31" Text="Close PowerShell before upgrading. Current-user modules and profiles are left in place. Upgrades keep existing logon registrations." />
+        <Control Id="Prewarm" Type="CheckBox" X="18" Y="145" Width="345" Height="18" Property="PUSHPIN_PREWARM" CheckBoxValue="1" Text="&amp;Start the prewarm manager at logon for the current user" />
+        <Control Id="Help" Type="Text" X="18" Y="171" Width="345" Height="16" Text="After installation, open a new pwsh and run New-Starter -Help." />
         <Control Id="Rule" Type="Line" X="0" Y="194" Width="380" Height="1" />
         <Control Id="Install" Type="PushButton" X="211" Y="205" Width="74" Height="23" Default="yes" ElevationShield="yes" Text="&amp;Install">
           <Publish Event="EndDialog" Value="Return" />

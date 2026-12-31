@@ -5,6 +5,10 @@ $ErrorActionPreference = 'Stop'
 
 $task = $Package.Data
 $state = [Management.Automation.PSSerializer]::Deserialize($task.Variables)
+if ($state.SnapshotTier -eq 'Full') {
+    throw 'Full snapshots require an isolated process. Omit -InSession.'
+}
+
 if ($task.Engine -ne [Environment]::ProcessPath -or $task.LoadProfile -or $task.Administrator -or
     $state.Version -ne 5 -or !$state.SnapshotTier -or $Package.KeepOpen -or $Package.WindowMode -notin 'Current', 'Auto') {
     throw 'InSession requires this pwsh, a current-format Auto/Current task, no profile, elevation or KeepOpen.'

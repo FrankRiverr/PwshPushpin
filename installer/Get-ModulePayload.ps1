@@ -3,20 +3,15 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\Common.ps1"
 $root = Split-Path -Parent $PSScriptRoot
 $module = Join-Path $root 'PwshPushpin'
 
 $null = Test-ModuleManifest -Path "$module\PwshPushpin.psd1"
-$api = Import-PowerShellDataFile -LiteralPath "$module\PwshPushpin.psd1"
+$release = Get-PushpinReleaseInfo $module
 $reader = [Reflection.AssemblyName]::GetAssemblyName("$module\Private\ScriptReader\Pushpin.ScriptReader.dll")
-if ($reader.Version.ToString(3) -cne $api.ModuleVersion) {
+if ($reader.Version.ToString(3) -cne $release.Version.ToString()) {
     throw 'Rebuild the editor with src\ScriptReader\Build.ps1 for this module version.'
-}
-
-if (($api.FunctionsToExport -join ',') -cne 'New-Starter,Get-Starter,Set-Starter' -or
-    ($api.AliasesToExport -join ',') -cne 'Invoke-Starter' -or
-    $api.VariablesToExport.Count -or $api.CmdletsToExport.Count) {
-    throw 'Unexpected public API.'
 }
 
 $declared = @([IO.File]::ReadAllLines("$module\PwshPushpin.psm1") -match '^Export-ModuleMember\s')
@@ -24,31 +19,34 @@ if ($declared.Count -ne 1 -or $declared[0] -cne 'Export-ModuleMember -Function G
     throw 'Module entry exports do not match the public interface.'
 }
 
-$files = @('PwshPushpin.psd1', 'PwshPushpin.psm1', 'GUIDELINES.md', 'LICENSE.txt',
-    'Public\New-Starter.ps1', 'Public\Set-Starter.ps1', 'Public\Get-Starter.ps1', 'Private\ScriptReader\Read-ScriptDraft.ps1',
+$files = @($release.Files | ForEach-Object { $_.Replace('/', '\') })
+$templates = @($files | Where-Object { $_.EndsWith('.bin', [StringComparison]::Ordinal) } |
+    ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+$launcher = "$module\Private\Launcher"
+$catalog = Get-Item -LiteralPath "$launcher\Templates.json"
+if ($catalog.LinkType -or $catalog.Length -gt 4096) {
+    throw 'Invalid template catalog.'
+}
 
-    'Private\PathManager\SnapshotGraph.ps1',
-    'Private\PathManager\SnapshotPolicy.ps1',
-    'Private\PathManager\VariableBindings.ps1',
-    'Private\PathManager\SessionSnapshot.ps1',
+$index = ConvertFrom-Json -AsHashtable -InputObject ([IO.File]::ReadAllText($catalog.FullName))
+if (Compare-Object $templates @($index.Keys) -CaseSensitive) {
+    throw 'The launcher catalog does not match the reviewed package layout.'
+}
 
-    'Private\Core\TaskFactory.ps1', 'Private\Core\Confirm-Commands.ps1',
-    'Private\Core\DraftSession.ps1', 'Private\Core\Runtime.lock.psd1',
-    'Private\Core\Receive-Result.ps1', 'Private\Core\Show-Help.ps1', 'Private\Core\Apply-Session.ps1', 'Private\Core\Package.ps1', 'Private\Core\WindowPolicy.ps1',
-
-    'Private\Launcher\Templates.json', 'Private\Launcher\Pushpin.Runtime.dll',
-    'Private\Launcher\Detached-Admin.bin', 'Private\Launcher\Detached-User.bin', 'Private\Launcher\Legacy-Admin.bin', 'Private\Launcher\Legacy-User.bin',
-
-    'Private\PathManager\PathManager.ps1', 'Private\PathManager\Save-CommandBindings.ps1',
-
-    'Private\ScriptReader\License.txt', 'Private\ScriptReader\Read-PushpinDraft.ps1',
-    'Private\ScriptReader\Pushpin.ScriptReader.dll')
-
-$index = ConvertFrom-Json -AsHashtable -InputObject ([IO.File]::ReadAllText("$module\Private\Launcher\Templates.json"))
-
-foreach ($name in $index.Keys) {
-    if ((Get-FileHash -LiteralPath "$module\Private\Launcher\$name.bin").Hash -cne $index[$name]) {
+foreach ($name in $templates) {
+    $asset = Get-Item -LiteralPath "$launcher\$name.bin"
+    if ($asset.LinkType -or $index[$name] -cnotmatch '^[0-9A-F]{64}$' -or
+        (Get-FileHash -LiteralPath $asset.FullName).Hash -cne $index[$name]) {
         throw "Template mismatch for $name."
+    }
+
+    $image = [Reflection.PortableExecutable.PEReader]::new($asset.OpenRead())
+    try {
+        if (!$image.HasMetadata -or $image.PEHeaders.CoffHeader.Machine -ne 'Amd64') {
+            throw "Expected an x64 Compact image for $name."
+        }
+    } finally {
+        $image.Dispose()
     }
 }
 
@@ -61,11 +59,17 @@ $includes = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal
 foreach ($line in [IO.File]::ReadAllLines("$module\PwshPushpin.psm1")) {
     if ($line -match '^\.\s+"\$PSScriptRoot\\(.+\.ps1)"$') {
         $sourceName = $Matches[1]
-        if ($sourceName -notin $files -or !$includes.Add($sourceName)) {
+        if ($sourceName -cnotmatch '^(?:Public|Private)(?:\\[A-Za-z0-9_-]+)*\\[A-Za-z0-9_-]+\.ps1$' -or
+            !$includes.Add($sourceName)) {
             throw "Invalid module include $sourceName"
         }
 
-        $null = $combined.AppendLine("# $sourceName").AppendLine([IO.File]::ReadAllText("$module\$sourceName"))
+        $include = Get-Item -LiteralPath "$module\$sourceName"
+        if ($include.LinkType) {
+            throw "Unexpected link in $sourceName."
+        }
+
+        $null = $combined.AppendLine("# $sourceName").AppendLine([IO.File]::ReadAllText($include.FullName))
     } else {
         $null = $combined.AppendLine($line)
     }
@@ -78,7 +82,7 @@ if ($errors.Count) {
 }
 
 $payload = [ordered]@{}
-foreach ($file in $files) {
+foreach ($file in ($files + @($includes | Where-Object { $_ -cnotin $files }))) {
     $source = if ($file -ceq 'LICENSE.txt') {
         Join-Path $root 'LICENSE'
     } else {
@@ -106,7 +110,7 @@ foreach ($file in $files) {
         }
     }
 
-    if ($includes.Contains($file) -and $file -notin 'Private\Core\Package.ps1', 'Private\Core\WindowPolicy.ps1') {
+    if ($file -cnotin $files) {
         continue
     }
 
@@ -118,7 +122,7 @@ foreach ($file in $files) {
     $payload[$file.Replace('\', '/')] = $data
 }
 
-$expected = [IO.File]::ReadAllLines("$PSScriptRoot\PackageFiles.txt")
+$expected = $release.Files
 if (Compare-Object -ReferenceObject $expected -DifferenceObject @($payload.Keys) -CaseSensitive) {
     throw 'Module files do not match the installer file list.'
 }

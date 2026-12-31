@@ -4,12 +4,18 @@ param(
     [ValidateSet(
         'Help', 'Smoke', 'Batch', 'Bindings', 'Plans', 'Editor', 'Completion', 'Revision',
         'Trials', 'TrialDebug', 'Listing', 'Debug', 'DesktopDebug', 'Terminal',
-        'Console', 'Scripts', 'Interruption', 'Snapshots', 'Isolation', 'CurrentUser'
+        'Console', 'Scripts', 'Interruption', 'Snapshots', 'Full', 'Isolation', 'CurrentUser',
+        'LauncherCatalog', 'Decorator', 'Prewarm', 'PrewarmTerminal', 'PrewarmLegacy', 'PrewarmPayload', 'PrewarmAttach', 'PrewarmLevels',
+        'DesktopSmoke', 'DesktopWindows', 'DesktopExplorer', 'DesktopFault', 'DesktopRace', 'DesktopTiming',
+        'DesktopStorage', 'DesktopVariant', 'DesktopEncoding', 'DesktopCompression', 'DesktopRunnerFiles', 'DesktopState', 'DesktopStreams', 'DesktopWatch', 'DesktopOwner', 'DesktopParity', 'DesktopRecovery',
+        'DesktopUnified', 'DesktopInteractive', 'DesktopCensus', 'DesktopProtection', 'DesktopSurface', 'DesktopBurst',
+        'DesktopCommittedLoss', 'DesktopScope', 'DesktopDetach', 'SlotScale', 'SlotRace', 'SlotLifecycle', 'SlotBurst'
     )]
     [string]$Suite = 'Smoke',
     [string]$ModuleDirectory,
     [string]$ExpectedDigest,
-    [string]$PythonPrefix
+    [string]$PythonPrefix,
+    [string]$ReferenceModule
 )
 
 $ErrorActionPreference = 'Stop'
@@ -49,6 +55,8 @@ $start.RedirectStandardOutput = $start.RedirectStandardError = $true
 $start.StandardOutputEncoding = $start.StandardErrorEncoding = [Text.Encoding]::UTF8
 $suiteFile = if ($Suite -in 'Terminal', 'DesktopDebug') {
     'Debug'
+} elseif ($Suite -in 'DesktopState', 'DesktopParity', 'DesktopStreams', 'DesktopSurface') {
+    $Suite.Replace('Desktop', 'Warm')
 } else {
     $Suite
 }
@@ -64,6 +72,14 @@ if ($PythonPrefix) {
 
     $start.ArgumentList.Add('-PythonPrefix')
     $start.ArgumentList.Add((Get-Item -LiteralPath $PythonPrefix).FullName)
+}
+
+if ($Suite -in 'PrewarmLegacy', 'DesktopCompression', 'DesktopRunnerFiles', 'DesktopStorage', 'LauncherCatalog') {
+    if (!$ReferenceModule -or ![IO.File]::Exists("$ReferenceModule\PwshPushpin.psd1")) {
+        throw 'Provide the original built module with -ReferenceModule.'
+    }
+
+    Copy-Item -LiteralPath $ReferenceModule -Destination "$root\reference" -Recurse
 }
 
 if ($Suite -eq 'DesktopDebug') {
@@ -108,7 +124,8 @@ function Invoke-PushpinTestProcess {
     try {
         $output = $process.StandardOutput.ReadToEndAsync()
         $errors = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit(125000)) {
+        $timeout = if ($Suite.StartsWith('Prewarm') -or $Suite.StartsWith('Desktop') -or $Suite.StartsWith('Slot')) { 900000 } else { 125000 }
+        if (!$process.WaitForExit($timeout)) {
             $process.Kill($true)
             throw "$Suite timed out."
         }

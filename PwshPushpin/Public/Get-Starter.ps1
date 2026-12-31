@@ -4,6 +4,7 @@
     Inspect a saved task without running it.
     .DESCRIPTION
     Get-Starter [-Path] <file.exe or result> [-Command]
+    Get-Starter -Manager
     Get-Starter -Help
     .PARAMETER Path
     Accept an EXE path, a FileInfo or an Invoke-Starter result,
@@ -12,6 +13,9 @@
     .PARAMETER Command
     Return the saved PowerShell source with its original
     comments and line breaks. It may contain private data.
+    .PARAMETER Manager
+    Return the full path of this installation's native manager.
+    Run it with help, start, status, stop, terminal, run, register or unregister.
     .PARAMETER Help
     Show this help without opening a task file.
     .EXAMPLE
@@ -24,12 +28,21 @@
     By default the summary shows the engine, directory, window settings,
     snapshot tier and diagnostics. LoadedModules records what was present
     at creation. RequiredModules lists files selected for restoration.
+    VariableCompression indicates whether the saved variable data uses Deflate.
+    RuntimeId and RuntimeCatalog identify the standalone launcher.
+    BaseDigest is the SHA-256 of the entire standalone EXE.
+    DecoratorId identifies the optional prewarm layer.
+    PrewarmRestriction describes static
+    limits independent of the saved switch or live manager status.
     #>
     [CmdletBinding(DefaultParameterSetName = 'Inspect')]
     param(
         [Parameter(Mandatory, Position = 0, ValueFromPipeline, ParameterSetName = 'Inspect')]
         [Parameter(Position = 0, ParameterSetName = 'Help')][object]$Path,
-        [switch]$Command,
+        [Parameter(ParameterSetName = 'Inspect')]
+        [Parameter(ParameterSetName = 'Help')][switch]$Command,
+        [Parameter(Mandatory, ParameterSetName = 'Manager')]
+        [Parameter(ParameterSetName = 'Help')][switch]$Manager,
         [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
     )
 
@@ -40,6 +53,10 @@
         }
 
         $ErrorActionPreference = 'Stop'
+        if ($Manager) {
+            return (Get-Item -LiteralPath "$script:PushpinRoot\Private\Launcher\Pushpin.Controller.exe").FullName
+        }
+
         $expected = $null
         if ($Path -is [IO.FileInfo]) {
             $name = $Path.FullName
@@ -53,7 +70,8 @@
         }
 
         $file = Resolve-PushpinPath $name
-        $package = Read-PushpinPackage $file
+        $package = [PwshPushpin.Runtime.Package]::Open($file)
+        $runtime = Get-PushpinRuntimeInfo $package
         if ($expected -and $package.TaskId -cne $expected) {
             throw 'The EXE now contains a different task.'
         }
@@ -69,6 +87,12 @@
                 PSTypeName         = 'PwshPushpin.Info'
                 PushpinPath        = $file
                 TaskId             = $package.TaskId
+                RuntimeId          = $package.RuntimeId
+                BaseDigest         = $package.BaseDigest
+                DecoratorId        = $package.DecoratorId
+                DecoratorTemplate  = $runtime.Decorator
+                LauncherTemplate   = $runtime.Name
+                RuntimeCatalog     = $runtime.Catalog
                 Engine             = $package.Data.Engine
                 WorkingDirectory   = $package.Data.DirectoryName
 
@@ -79,14 +103,20 @@
                 SnapshotVersion    = $snapshot.Version
                 SnapshotRequest    = $snapshot.SnapshotRequest
                 Snapshot           = $snapshot.SnapshotTier
+                VariableCompression = $package.VariableCompression
                 AssemblyCount      = [int]$snapshot.Assemblies.Count
                 LoadedModules      = @(foreach ($info in $snapshot.LoadedModules) {
                         [pscustomobject]$info
                     })
                 RequiredModules    = $package.Data.Modules.ToArray()
                 SavedFunctions     = [string[]]$package.Data.Functions.Keys
+                SavedAliases       = [string[]]$package.Data.Aliases.Keys
+                VariableCount      = [int]$snapshot.Records.Count
                 Diagnostics        = $package.Data.Diagnostics.ToArray()
 
+                Prewarm            = $package.Prewarm
+                Group              = $package.Group
+                PrewarmRestriction = Get-PushpinPrewarmRestriction $package.Data $package.WindowMode $package.KeepOpen
                 KeepOpen           = $package.KeepOpen
                 RunAsAdministrator = $package.Data.Administrator
                 LoadProfile        = $package.Data.LoadProfile

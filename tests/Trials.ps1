@@ -92,7 +92,7 @@ Import-Module PwshPushpin
             WindowMode = 'Hidden'
         }
 
-        Frames     = @()
+        Caller     = @{ Session = $ExecutionContext.SessionState }
         OutputMode = 'Command'
         Snapshot   = 'Auto'
     }
@@ -191,15 +191,11 @@ Import-Module PwshPushpin
 
     'PASS policies, reuse, forced refresh, invalidation, byte-for-byte promotion and destination conflict'
     & {
-        function Get-PushpinTemplateIndex {
-            @{}
-        }
-
         $pins = Import-PowerShellDataFile -LiteralPath "$script:PushpinRoot\Private\Core\Runtime.lock.psd1"
         $sample = @{
-            Data      = @{Administrator = $false }
-
+            Data = @{ Administrator = $false }
             RuntimeId = $pins['Detached-User.bin']
+            DecoratorId = $null
         }
 
         $null = Confirm-PushpinPackage $sample
@@ -210,12 +206,12 @@ Import-Module PwshPushpin
                 $null = Confirm-PushpinPackage $sample
                 throw 'Foreign launcher identity accepted.'
             } catch {
-                if ($_.Exception.Message -notlike 'Unknown Pushpin runtime*') {
+                if ($_.Exception.Message -notlike '*Unknown Pushpin runtime*') {
                     throw
                 }
             }
         }
 
-        'PASS runtime pins with a different build index, admin mismatch and unknown template rejection'
+        'PASS published pins, admin mismatch and unknown template rejection'
     }
 }

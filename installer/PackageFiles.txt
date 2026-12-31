@@ -11,6 +11,12 @@ Private/Core/Package.ps1
 Private/Core/WindowPolicy.ps1
 Private/Launcher/Templates.json
 Private/Launcher/Pushpin.Runtime.dll
+Private/Launcher/Pushpin.Controller.exe
+Private/Launcher/Pushpin.Startup.exe
+Private/Launcher/Detached-Prewarm.bin
+Private/Launcher/Legacy-Prewarm.bin
+Private/Launcher/Detached-Shared-Prewarm.bin
+Private/Launcher/Legacy-Shared-Prewarm.bin
 Private/Launcher/Detached-Admin.bin
 Private/Launcher/Detached-User.bin
 Private/Launcher/Legacy-Admin.bin

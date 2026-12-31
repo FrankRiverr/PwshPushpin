@@ -150,7 +150,8 @@ function Save-CommandBindings {
     param(
         [PwshPushpin.Runtime.TaskData]$Task,
         [Management.Automation.Language.ScriptBlockAst]$Ast,
-        $References
+        $References,
+        [switch]$Full
     )
 
     $state = @{
@@ -164,10 +165,10 @@ function Save-CommandBindings {
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $items = $ExecutionContext.SessionState.InvokeProvider.Item
 
-    # Record the inventory, then select only modules needed by reachable commands.
     $References[0].Applications = @{}
     $References[0].Imports = @{}
-    $References[0].LoadedModules = @(foreach ($loaded in Microsoft.PowerShell.Core\Get-Module) {
+    $modules = @(Microsoft.PowerShell.Core\Get-Module)
+    $References[0].LoadedModules = @(foreach ($loaded in $modules) {
             if (!$state.Loaded.ContainsKey($loaded.Name)) {
                 $state.Loaded[$loaded.Name] = $loaded
             }
@@ -180,6 +181,11 @@ function Save-CommandBindings {
                 Prefix  = $loaded.Prefix
             }
         })
+
+    if ($Full) {
+        Save-PushpinFullBindings $state $modules
+        return
+    }
 
     Add-PushpinCommandReferences $state $Ast
 

@@ -69,43 +69,57 @@ namespace PwshPushpin.Snapshot {
             return a.ManifestModule.ModuleVersionId.ToString("D");
         }
 
+        private enum AssemblyKind {
+            Dynamic, NoFile, Host, CustomLoader, File
+        }
+
         private sealed class Entry {
-            internal Assembly Assembly;
-            internal string Name, File, Key, Kind, ContextName;
-            internal object Context;
-            internal bool DefaultContext;
+            internal readonly Assembly Assembly;
+            internal readonly string Name, File, Key, ContextName;
+            internal readonly AssemblyKind Kind;
+            internal readonly object Context;
+            internal readonly bool DefaultContext;
+
+            internal Entry(Assembly assembly, string psHome, string runtime) {
+                Assembly = assembly;
+                Name = assembly.GetName().Name;
+                File = FileOf(assembly);
+                Context = AssemblyState.Context(assembly);
+                ContextName = NameOf(Context);
+                DefaultContext = Object.ReferenceEquals(Context, Default);
+                Key = AssemblyState.Key(ContextName, Name);
+                Kind = Classify(psHome, runtime);
+            }
+
+            private AssemblyKind Classify(string psHome, string runtime) {
+                if (Assembly.IsDynamic) {
+                    return AssemblyKind.Dynamic;
+                }
+
+                if (File.Length == 0) {
+                    return AssemblyKind.NoFile;
+                }
+
+                if (Assembly == typeof(AssemblyState).Assembly || Assembly.GlobalAssemblyCache ||
+                        Name == "Pushpin.ScriptReader" || Below(File, psHome) || Below(File, runtime)) {
+                    return AssemblyKind.Host;
+                }
+
+                if (!DefaultContext && (Context == null || Context.GetType() != Alc || ContextName.Length == 0)) {
+                    return AssemblyKind.CustomLoader;
+                }
+
+                return AssemblyKind.File;
+            }
         }
 
         private static List<Entry> Scan(string psHome) {
             var entries = new List<Entry>();
             string runtime = Path.GetDirectoryName(typeof(object).Assembly.Location);
-
-            foreach (var a in AppDomain.CurrentDomain.GetAssemblies()) {
-                if (a.ReflectionOnly) {
-                    continue;
+            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies()) {
+                if (!assembly.ReflectionOnly) {
+                    entries.Add(new Entry(assembly, psHome, runtime));
                 }
-
-                var e = new Entry { Assembly = a, Name = a.GetName().Name, File = FileOf(a), Context = Context(a) };
-
-                e.ContextName = NameOf(e.Context);
-                e.DefaultContext = Object.ReferenceEquals(e.Context, Default);
-                e.Key = Key(e.ContextName, e.Name);
-                if (a.IsDynamic) {
-                    e.Kind = "Dynamic";
-                } else if (e.File.Length == 0) {
-                    e.Kind = "NoFile";
-                } else if (a == typeof(AssemblyState).Assembly || a.GlobalAssemblyCache ||
-                           e.Name == "Pushpin.ScriptReader" ||
-                           Below(e.File, psHome) || Below(e.File, runtime)) {
-                    e.Kind = "Host";
-                } else if (!e.DefaultContext && (e.Context == null || e.Context.GetType() != Alc ||
-                           e.ContextName.Length == 0)) {
-                    e.Kind = "CustomLoader";
-                } else {
-                    e.Kind = "File";
-                }
-
-                entries.Add(e);
             }
 
             return entries;
@@ -133,7 +147,7 @@ namespace PwshPushpin.Snapshot {
                     { "Name", e.Name },
                     { "Identity", e.Assembly.FullName },
                     { "File", e.File },
-                    { "Kind", e.Kind },
+                    { "Kind", e.Kind.ToString() },
                     { "Context", e.DefaultContext ? (Alc == null ? "Framework" : "Default") : e.ContextName },
                     { "ContextId", contexts.IndexOf(e.Context) },
                     { "Collectible", Collectible(e.Context) },
@@ -207,138 +221,195 @@ namespace PwshPushpin.Snapshot {
             return result;
         }
 
-        // Resolve only references that were loaded at the capture point.
-        // Do not resolve missing names by importing a module or running a task.
-        private static Entry ResolveReference(Entry root, AssemblyName reference, List<Entry> entries) {
-            Entry same = null, fallback = null;
+        private sealed class CaptureIndex {
+            private readonly Dictionary<string, List<Entry>> byName = new Dictionary<string, List<Entry>>(IgnoreCase);
+            private readonly Dictionary<string, object> contexts = new Dictionary<string, object>(IgnoreCase);
+            private readonly HashSet<string> conflicts = new HashSet<string>(IgnoreCase);
 
-            foreach (var e in entries) {
-                if (e.Kind == "Host" || !IgnoreCase.Equals(e.Name, reference.Name)) {
-                    continue;
-                }
-
-                if (Object.ReferenceEquals(e.Context, root.Context)) {
-                    if (same != null) {
-                        throw new InvalidDataException("Ambiguous dependency: " + reference.Name);
+            internal CaptureIndex(List<Entry> entries) {
+                foreach (var entry in entries) {
+                    List<Entry> group;
+                    if (!byName.TryGetValue(entry.Name, out group)) {
+                        group = new List<Entry>();
+                        byName.Add(entry.Name, group);
                     }
 
-                    same = e;
-                } else if (e.DefaultContext) {
-                    fallback = e;
+                    group.Add(entry);
+                    if (entry.DefaultContext) {
+                        continue;
+                    }
+
+                    object known;
+                    if (!contexts.TryGetValue(entry.ContextName, out known)) {
+                        contexts.Add(entry.ContextName, entry.Context);
+                    } else if (!Object.ReferenceEquals(known, entry.Context)) {
+                        conflicts.Add(entry.ContextName);
+                    }
                 }
             }
 
-            return same ?? fallback;
+            internal void RequireFile(Entry entry) {
+                if (entry.Kind != AssemblyKind.File) {
+                    throw new InvalidDataException("Unsupported assembly " + entry.Name + " (" + entry.Kind + ")");
+                }
+
+                if (!entry.DefaultContext && conflicts.Contains(entry.ContextName)) {
+                    throw new InvalidDataException("Ambiguous load context: " + entry.ContextName);
+                }
+
+                foreach (var other in byName[entry.Name]) {
+                    if (other != entry && other.DefaultContext == entry.DefaultContext && IgnoreCase.Equals(entry.Key, other.Key)) {
+                        throw new InvalidDataException("Ambiguous assembly: " + entry.Name);
+                    }
+                }
+            }
+
+            // Only resolve references already loaded at capture time.
+            internal Entry Resolve(Entry root, AssemblyName reference) {
+                List<Entry> matches;
+                if (!byName.TryGetValue(reference.Name, out matches)) {
+                    return null;
+                }
+
+                Entry same = null, fallback = null;
+                foreach (var entry in matches) {
+                    if (entry.Kind == AssemblyKind.Host) {
+                        continue;
+                    }
+
+                    if (Object.ReferenceEquals(entry.Context, root.Context)) {
+                        if (same != null) {
+                            throw new InvalidDataException("Ambiguous dependency: " + reference.Name);
+                        }
+
+                        same = entry;
+                    } else if (entry.DefaultContext) {
+                        fallback = entry;
+                    }
+                }
+
+                return same ?? fallback;
+            }
+        }
+
+        private sealed class CaptureSession {
+            private static readonly char[] ComplexType = { '[', ']', '&', '*', ',' };
+            private readonly HashSet<string> reads;
+            private readonly HashSet<string> wanted;
+            private readonly SortedSet<string> skipped = new SortedSet<string>(StringComparer.Ordinal);
+            private readonly Queue<Entry> pending = new Queue<Entry>();
+            private readonly HashSet<Entry> queued = new HashSet<Entry>();
+            private readonly Hashtable files = new Hashtable(IgnoreCase);
+
+            internal CaptureSession(string[] typeNames, string[] fieldReads) {
+                reads = new HashSet<string>(fieldReads ?? new string[0], IgnoreCase);
+                wanted = new HashSet<string>(typeNames ?? new string[0], IgnoreCase);
+            }
+
+            internal Hashtable Capture(string psHome, bool all) {
+                if (all || wanted.Count != 0) {
+                    var entries = Scan(psHome);
+                    SelectRoots(entries, all);
+                    if (pending.Count > 0) {
+                        Traverse(new CaptureIndex(entries));
+                    }
+                }
+
+                return new Hashtable {
+                    { "Files", files },
+                    { "Skipped", new List<string>(skipped).ToArray() }
+                };
+            }
+
+            private void Enqueue(Entry entry) {
+                if (queued.Add(entry)) {
+                    pending.Enqueue(entry);
+                }
+            }
+
+            private void SelectRoots(List<Entry> entries, bool all) {
+                foreach (var entry in entries) {
+                    if (entry.Kind == AssemblyKind.Host) {
+                        continue;
+                    }
+
+                    if ((all && entry.Kind == AssemblyKind.File) || Matches(entry)) {
+                        Enqueue(entry);
+                    } else if (all) {
+                        skipped.Add(entry.Name + "/" + entry.Kind);
+                    }
+                }
+            }
+
+            private bool Matches(Entry entry) {
+                foreach (var name in wanted) {
+                    if (String.IsNullOrEmpty(name) || name.IndexOfAny(ComplexType) >= 0) {
+                        continue;
+                    }
+
+                    var type = entry.Assembly.GetType(name, false, true);
+                    if (type != null && type.Assembly == entry.Assembly) {
+                        return true;
+                    }
+                }
+
+                return wanted.Count != 0 && entry.Kind == AssemblyKind.Dynamic &&
+                    entry.Name == "PowerShell Class Assembly" && MatchesShortName(entry.Assembly);
+            }
+
+            // A script-defined class may have an ephemeral CLR namespace.
+            private bool MatchesShortName(Assembly assembly) {
+                Type[] types;
+                try {
+                    types = assembly.GetTypes();
+                } catch (ReflectionTypeLoadException ex) {
+                    types = ex.Types;
+                }
+
+                foreach (var type in types) {
+                    if (type != null && wanted.Contains(type.Name)) {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+
+            private void Traverse(CaptureIndex index) {
+                while (pending.Count != 0) {
+                    var entry = pending.Dequeue();
+                    index.RequireFile(entry);
+                    var dependencies = new SortedSet<string>(StringComparer.Ordinal);
+                    foreach (var reference in entry.Assembly.GetReferencedAssemblies()) {
+                        var dependency = index.Resolve(entry, reference);
+                        if (dependency == null) {
+                            continue;
+                        }
+
+                        dependencies.Add(dependency.Key);
+                        Enqueue(dependency);
+                    }
+
+                    files.Add(entry.Key, Record(entry, dependencies));
+                }
+            }
+
+            private Hashtable Record(Entry entry, SortedSet<string> dependencies) {
+                return new Hashtable {
+                    { "Name", entry.Name },
+                    { "File", entry.File },
+                    { "Identity", entry.Assembly.FullName },
+                    { "Mvid", Id(entry.Assembly) },
+                    { "Context", entry.ContextName },
+                    { "Collectible", Collectible(entry.Context) },
+                    { "Dependencies", new List<string>(dependencies).ToArray() },
+                    { "Fields", FieldValues(entry, reads, skipped) }
+                };
+            }
         }
 
         public static Hashtable Capture(string psHome, string[] typeNames, string[] fieldReads, bool all) {
-            var files = new Hashtable(IgnoreCase);
-            var skipped = new SortedSet<string>(StringComparer.Ordinal);
-            var reads = new HashSet<string>(fieldReads ?? new string[0], IgnoreCase);
-            var result = new Hashtable { { "Files", files }, { "Skipped", new string[0] } };
-
-            if (!all && (typeNames == null || typeNames.Length == 0)) {
-                return result;
-            }
-
-            var entries = Scan(psHome);
-            var pending = new Queue<Entry>();
-            var seen = new HashSet<Entry>();
-            var wanted = new HashSet<string>(typeNames ?? new string[0], IgnoreCase);
-            foreach (var e in entries) {
-                if (e.Kind == "Host") {
-                    continue;
-                }
-
-                bool needed = false;
-                foreach (var name in wanted) {
-                    if (String.IsNullOrEmpty(name) || name.IndexOfAny(new char[] { '[', ']', '&', '*', ',' }) >= 0) {
-                        continue;
-                    }
-
-                    var t = e.Assembly.GetType(name, false, true);
-                    if (t != null && t.Assembly == e.Assembly) {
-                        needed = true;
-                        break;
-                    }
-                }
-
-                // PowerShell can put a script-defined class under an ephemeral
-                // CLR namespace. A caller still refers to its short name.
-                if (!needed && wanted.Count > 0 && e.Kind == "Dynamic" && e.Name == "PowerShell Class Assembly") {
-                    Type[] types;
-
-                    try {
-                        types = e.Assembly.GetTypes();
-                    } catch (ReflectionTypeLoadException ex) {
-                        types = ex.Types;
-                    }
-
-                    foreach (var t in types) {
-                        if (t != null && wanted.Contains(t.Name)) {
-                            needed = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (needed || (all && e.Kind == "File")) {
-                    pending.Enqueue(e);
-                } else if (all && e.Kind != "File") {
-                    skipped.Add(e.Name + "/" + e.Kind);
-                }
-            }
-
-            while (pending.Count != 0) {
-                var e = pending.Dequeue();
-                if (!seen.Add(e)) {
-                    continue;
-                }
-
-                if (e.Kind != "File") {
-                    throw new InvalidDataException("Unsupported assembly " + e.Name + " (" + e.Kind + ")");
-                }
-
-                foreach (var other in entries) {
-                    if (other == e || other.DefaultContext != e.DefaultContext) {
-                        continue;
-                    }
-
-                    if (!e.DefaultContext && !Object.ReferenceEquals(e.Context, other.Context) &&
-                        IgnoreCase.Equals(e.ContextName, other.ContextName)) {
-                        throw new InvalidDataException("Ambiguous load context: " + e.ContextName);
-                    }
-
-                    if (IgnoreCase.Equals(e.Key, other.Key)) {
-                        throw new InvalidDataException("Ambiguous assembly: " + e.Name);
-                    }
-                }
-
-                var refs = new SortedSet<string>(StringComparer.Ordinal);
-                foreach (var reference in e.Assembly.GetReferencedAssemblies()) {
-                    var dep = ResolveReference(e, reference, entries);
-                    if (dep == null) {
-                        continue;
-                    }
-
-                    refs.Add(dep.Key);
-                    pending.Enqueue(dep);
-                }
-
-                files.Add(e.Key, new Hashtable {
-                    { "Name", e.Name },
-                    { "File", e.File },
-                    { "Identity", e.Assembly.FullName },
-                    { "Mvid", Id(e.Assembly) },
-                    { "Context", e.ContextName },
-                    { "Collectible", Collectible(e.Context) },
-                    { "Dependencies", new List<string>(refs).ToArray() },
-                    { "Fields", FieldValues(e, reads, skipped) }
-                });
-            }
-
-            result["Skipped"] = new List<string>(skipped).ToArray();
-            return result;
+            return new CaptureSession(typeNames, fieldReads).Capture(psHome, all);
         }
     }
 }

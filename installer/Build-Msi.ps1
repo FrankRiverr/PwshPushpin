@@ -1,6 +1,7 @@
 ﻿#Requires -Version 7.3
 [CmdletBinding()]
 param(
+    [switch]$BuildOnly,
     [string]$Wix = 'wix.exe',
     [string]$WixUI = 'WixToolset.UI.wixext/5.0.2',
     [string]$Destination = "$PSScriptRoot\..\dist\windows"
@@ -74,6 +75,7 @@ $bytes[8] = ($bytes[8] -band 63) -bor 128
 $product = [guid]::new([byte[]]$bytes[0..15]).ToString('B').ToUpperInvariant()
 
 $opts = @('build', '-arch', 'x64', '-ext', $WixUI, '-culture', 'en-US', '-intermediateFolder', "$work\obj", '-o', $target,
+    '-d', "RegistrationExe=$stage\Private\Launcher\Pushpin.Startup.exe",
     '-d', "ProductCode=$product", '-d', "Digest=$digest", '-d', "ModuleVersion=$($pkg.Version)",
     "$PSScriptRoot\PwshPushpin.wxs", "$work\Files.wxs")
 
@@ -87,11 +89,15 @@ if ($LASTEXITCODE) {
     throw "Windows Installer ICE validation failed in $work."
 }
 
-# Check the actual cabinet against the staged files before publication.
+$testOptions = @()
+if ($BuildOnly) {
+    $testOptions += '-DatabaseOnly'
+}
+
 $null = Save-PushpinArtifact $target "$work\candidate"
-& "$PSHOME\pwsh.exe" -NoProfile -NonInteractive -File "$PSScriptRoot\Test-Packages.ps1" -ExpectedDigest $digest -Msi "$work\candidate\$name"
+& "$PSHOME\pwsh.exe" -NoProfile -NonInteractive -File "$PSScriptRoot\Test-Packages.ps1" -ExpectedDigest $digest -Msi "$work\candidate\$name" @testOptions
 if ($LASTEXITCODE) {
-    throw 'MSI administrative image or module tests failed.'
+    throw 'MSI verification failed.'
 }
 
 "Windows Installer $($pkg.Version) / $product"

@@ -90,6 +90,10 @@ if ((Get-Starter .\missing.exe -Command -Help) -cne $helpText['Get-Starter']) {
     throw 'Inspection help bypass'
 }
 
+if ((Get-Starter -Manager -Help) -cne $helpText['Get-Starter']) {
+    throw 'Manager help bypass'
+}
+
 if ((Set-Starter -Help -Path .\missing.exe -WindowMode Hidden -KeepOpen -Confirm) -cne $helpText['Set-Starter']) {
     throw 'Set help bypass'
 }

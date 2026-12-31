@@ -42,6 +42,7 @@ public static class CleanStartupProbe {
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool WriteFile(IntPtr handle, byte[] buffer, int count, out int written, IntPtr overlapped);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process, int code);
+    [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr handle, out int code);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
 
     static readonly Regex Ansi = new Regex(@"\x1b\][^\x07]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]", RegexOptions.Compiled);
@@ -52,6 +53,7 @@ public static class CleanStartupProbe {
         public double SetupMs, ProfileMessageReceivedMs = -1, FirstPromptReceivedMs = -1, FirstInputAckMs = -1, ProcessExitMs = -1;
         public int ProfileReportedMs = -1;
         public bool PromptObserved;
+        public int? NaturalExit;
     }
 
     static void Check(bool success) {
@@ -95,7 +97,8 @@ public static class CleanStartupProbe {
 
     public static Result Interactive(string exe, string arguments, string cwd, bool ompPrompt, int timeoutMs, string input, string acknowledgement,
                                      Action<int> onProcessCreated, Action<int> onPromptObserved, Action<int> atFirstPrompt,
-                                     Func<string, bool> inputAcknowledged, Action<int, Action<string>> afterInput, Action<string> observeScreen) {
+                                     Func<string, bool> inputAcknowledged, Action<int, Action<string>> afterInput, Action<string> observeScreen,
+                                     IntPtr environment = default(IntPtr), int exitWaitMs = 0) {
         bool waitForInputAck = input != null;
         var result = new Result { Mode = "interactive-conpty", Arguments = arguments };
 
@@ -138,6 +141,7 @@ public static class CleanStartupProbe {
                 var bytes = new byte[4096];
                 var chars = new char[4096];
                 var decoder = Encoding.UTF8.GetDecoder();
+                int ackStart = 0;
 
                 try {
                     int count;
@@ -171,6 +175,7 @@ public static class CleanStartupProbe {
                                 if (!waitForInputAck) {
                                     received.Set();
                                 } else {
+                                    ackStart = plain.Length;
                                     var command = Encoding.UTF8.GetBytes(input);
                                     int written;
                                     Check(WriteFile(inputHandle, command, command.Length, out written, IntPtr.Zero));
@@ -178,7 +183,7 @@ public static class CleanStartupProbe {
                             }
 
                             if (waitForInputAck && result.PromptObserved && result.FirstInputAckMs < 0 &&
-                                (inputAcknowledged == null ? plain.Contains(acknowledgement) : inputAcknowledged(plain))) {
+                                (inputAcknowledged == null ? plain.IndexOf(acknowledgement, Math.Min(ackStart, plain.Length), StringComparison.Ordinal) >= 0 : inputAcknowledged(plain))) {
                                 result.FirstInputAckMs = now;
                                 received.Set();
                             }
@@ -196,7 +201,7 @@ public static class CleanStartupProbe {
             result.SetupMs = setup.Elapsed.TotalMilliseconds;
             result.ProcessStartQpc = Stopwatch.GetTimestamp();
             clock.Start();
-            Check(CreateProcessW(exe, new StringBuilder("\"" + exe + "\" " + arguments), IntPtr.Zero, IntPtr.Zero, false, 0x00080000, IntPtr.Zero, cwd, ref si, out pi));
+            Check(CreateProcessW(exe, new StringBuilder("\"" + exe + "\" " + arguments), IntPtr.Zero, IntPtr.Zero, false, environment == IntPtr.Zero ? 0x00080000 : 0x00080400, environment, cwd, ref si, out pi));
 
             Close(ref ir);
             Close(ref ow);
@@ -214,9 +219,19 @@ public static class CleanStartupProbe {
                 });
             }
         } finally {
-            // Only this probe's newly created child is ended; no command enters user history.
+            if (exitWaitMs > 0 && pi.process != IntPtr.Zero && WaitForSingleObject(pi.process, (uint)exitWaitMs) == 0) {
+                int code;
+                if (GetExitCodeProcess(pi.process, out code)) {
+                    result.NaturalExit = code;
+                }
+            }
+
+            // Keep teardown local to this test pseudoconsole.
             if (pi.process != IntPtr.Zero) {
-                TerminateProcess(pi.process, 0);
+                if (!result.NaturalExit.HasValue) {
+                    TerminateProcess(pi.process, 0);
+                }
+
                 WaitForSingleObject(pi.process, 5000);
             }
 

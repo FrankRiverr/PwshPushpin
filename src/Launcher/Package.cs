@@ -4,10 +4,13 @@ using System.Security.Cryptography;
 using System.Text;
 
 namespace PwshPushpin.Runtime {
-    public sealed class Package {
+    public sealed partial class Package {
         internal byte[] SessionBlob {
             get; private set;
         }
+
+        internal string SourceFile { get; private set; }
+        internal IRunnerFiles Runners { get; private set; }
 
         public string SessionKey {
             get; private set;
@@ -15,6 +18,10 @@ namespace PwshPushpin.Runtime {
 
         public bool UsesResource {
             get; private set;
+        }
+
+        public string VariableCompression {
+            get { return Data.CompressedVariables ? "Deflate" : "None"; }
         }
 
         public int FormatVersion {
@@ -26,23 +33,72 @@ namespace PwshPushpin.Runtime {
         private const int Format = 3;
         private const DataProtectionScope Scope = DataProtectionScope.CurrentUser;
 
-        private readonly byte[] image, task;
-        public readonly string TaskId, RuntimeId, WindowMode;
-        public readonly bool KeepOpen;
-        public readonly TaskData Data;
+        private enum ReadPurpose {
+            Inspect,
+            Launch,
+            Handoff
+        }
 
-        private Package(byte[] launcher, byte[] sealedTask, TaskData data, string mode, bool keep, bool launchOnly = false) {
+        private readonly byte[] image, task;
+        private byte[] original;
+#if !STANDARD_PUSHPIN
+        private TaskDecoration decoration;
+#endif
+
+        public string TaskId { get; private set; }
+        public string RuntimeId { get; private set; }
+        public string WindowMode { get; private set; }
+        public bool KeepOpen { get; private set; }
+        public TaskData Data { get; private set; }
+
+        public string Group {
+            get {
+#if STANDARD_PUSHPIN
+                return null;
+#else
+                return decoration == null ? null : decoration.Group;
+#endif
+            }
+        }
+
+        public bool Prewarm { get { return Group != null; } }
+
+        public string DecoratorId {
+            get {
+#if STANDARD_PUSHPIN
+                return null;
+#else
+                return decoration == null ? null : decoration.Id;
+#endif
+            }
+        }
+
+        public string BaseDigest {
+            get {
+#if !STANDARD_PUSHPIN
+                if (decoration != null && decoration.BaseDigest != null) {
+                    return decoration.BaseDigest;
+                }
+#endif
+                return original == null ? null : Digest(original);
+            }
+        }
+
+        private Package(byte[] launcher, byte[] sealedTask, TaskData data, string mode, bool keep,
+                ReadPurpose purpose = ReadPurpose.Inspect, string runtimeId = null) {
             ValidatePolicy(mode, keep);
 
-            image = launcher;
-            task = sealedTask;
+            if (purpose == ReadPurpose.Inspect) {
+                image = launcher;
+                task = sealedTask;
+            }
+
             Data = data;
             WindowMode = mode;
             KeepOpen = keep;
 
-            // Binding has already verified the launcher digest on the execution path.
-            RuntimeId = launchOnly ? null : Digest(image);
-            TaskId = Digest(task);
+            RuntimeId = runtimeId ?? Digest(launcher);
+            TaskId = Digest(sealedTask);
         }
 
         public static void ValidatePolicy(string mode, bool keep) {
@@ -52,80 +108,14 @@ namespace PwshPushpin.Runtime {
             }
         }
 
-        private static byte[] Hash(byte[] bytes) {
-            using (var sha = SHA256.Create()) {
-                return sha.ComputeHash(bytes);
-            }
-        }
-
         public static string Digest(byte[] bytes) {
-            return BitConverter.ToString(Hash(bytes)).Replace("-", "");
-        }
-
-        public static Package Create(byte[] image, TaskData data, string mode, bool keep) {
-            byte[] raw = TaskCodec.WriteLaunch(data);
-            if (raw.Length > TaskContainer.Limit) {
-                throw new InvalidDataException("Pushpin launch plan is too large.");
-            }
-
-            byte[] sources;
-
-            using (var stream = new MemoryStream()) {
-                using (var writer = new BinaryWriter(stream, new UTF8Encoding(false, true))) {
-                    writer.Write("PwshPushpin.Source/2");
-                    writer.Write(data.Script);
-                    writer.Write(data.Functions.Count);
-
-                    foreach (var f in data.Functions) {
-                        writer.Write(f.Key);
-                        writer.Write(f.Value);
-                    }
-
-                    writer.Flush();
-                    sources = stream.ToArray();
-                }
-            }
-
-            byte[] process;
-
-            try {
-                process = ProtectedData.Protect(raw, Binding(image, sources), Scope);
-            } finally {
-                Array.Clear(raw, 0, raw.Length);
-            }
-
-            string sessionKey = Digest(process);
-            byte[] session = TaskCodec.WriteSession(data);
-            byte[] blob;
-
-            try {
-                blob = ProtectedData.Protect(session, Encoding.ASCII.GetBytes(sessionKey), Scope);
-            } finally {
-                Array.Clear(session, 0, session.Length);
-            }
-
-            using (var stream = new MemoryStream()) {
-                using (var writer = new BinaryWriter(stream)) {
-                    writer.Write(-Format);
-                    writer.Write(sources.Length);
-                    writer.Write(sources);
-                    writer.Write(process.Length);
-                    writer.Write(process);
-                    writer.Write(blob);
-
-                    writer.Flush();
-                    return new Package(image, stream.ToArray(), data, mode, keep) {
-                        SessionKey = sessionKey,
-                        SessionBlob = blob
-                    };
-                }
-            }
+            return TaskDigest.Hex(TaskDigest.Compute(bytes));
         }
 
         private static byte[] Binding(byte[] image, byte[] source) {
-            var key = new byte[64];
-            Buffer.BlockCopy(Hash(image), 0, key, 0, 32);
-            Buffer.BlockCopy(Hash(source), 0, key, 32, 32);
+            var key = new byte[2 * TaskLimits.DigestBytes];
+            Buffer.BlockCopy(TaskDigest.Compute(image), 0, key, 0, TaskLimits.DigestBytes);
+            Buffer.BlockCopy(TaskDigest.Compute(source), 0, key, TaskLimits.DigestBytes, TaskLimits.DigestBytes);
             return key;
         }
 
@@ -139,7 +129,7 @@ namespace PwshPushpin.Runtime {
             }
         }
 
-        private static Package ReadData(byte[] image, byte[] task, string mode, bool keep, bool launchOnly) {
+        private static Package ReadData(byte[] image, byte[] task, string mode, bool keep, ReadPurpose purpose) {
             using (var stream = new BinaryReader(new MemoryStream(task))) {
                 stream.BaseStream.Position = sizeof(int);
                 int length = stream.ReadInt32();
@@ -154,8 +144,10 @@ namespace PwshPushpin.Runtime {
                 }
 
                 byte[] process = stream.ReadBytes(processSize);
-                TaskData data = Decode(process, Binding(image, source));
-                var pkg = new Package(image, task, data, mode, keep, launchOnly);
+                var binding = Binding(image, source);
+                TaskData data = Decode(process, binding);
+                string runtimeId = TaskDigest.Hex(binding);
+                var pkg = new Package(image, task, data, mode, keep, purpose, runtimeId);
 
                 pkg.SessionKey = Digest(process);
                 pkg.SessionBlob = stream.ReadBytes(task.Length - (int)stream.BaseStream.Position);
@@ -164,7 +156,7 @@ namespace PwshPushpin.Runtime {
                 }
 
                 // Inspection needs metadata, the actual launcher does not.
-                if (!launchOnly) {
+                if (purpose != ReadPurpose.Launch) {
                     data.MergeSession(Decode(pkg.SessionBlob, Encoding.ASCII.GetBytes(pkg.SessionKey)));
                 }
 
@@ -192,36 +184,39 @@ namespace PwshPushpin.Runtime {
             }
         }
 
-        public static int ResourceOffset(byte[] image) {
-            return TaskContainer.Slot(image);
-        }
-
         public static Package Open(string path) {
-            return OpenFile(path, false);
+            return OpenFile(path, ReadPurpose.Inspect);
         }
 
         internal static Package ForLaunch(string path) {
-            return OpenFile(path, true);
+            return OpenFile(path, ReadPurpose.Launch);
         }
 
-        private static Package OpenFile(string path, bool launchOnly) {
+        private static Package OpenFile(string path, ReadPurpose purpose) {
             using (var file = File.OpenRead(path)) {
-                if (file.Length > TaskContainer.Limit) {
-                    throw new InvalidDataException("File exceeds the Pushpin package limit.");
-                }
-
-                using (var reader = new BinaryReader(file)) {
-                    return ParseCore(reader.ReadBytes((int)file.Length), launchOnly);
-                }
+                var input = new TaskInput(file);
+                var package = ParseCore(input, purpose, new byte[input.Length]);
+                package.SourceFile = file.Name;
+                return package;
             }
         }
 
         public static Package Parse(byte[] file) {
-            return ParseCore((byte[])file.Clone(), false);
+            using (var stream = new MemoryStream(file, false)) {
+                var input = new TaskInput(stream);
+                return ParseCore(input, ReadPurpose.Inspect, new byte[input.Length]);
+            }
         }
 
-        private static Package ParseCore(byte[] file, bool launchOnly) {
-            var container = TaskContainer.Read(file);
+#if DESKTOP_CONTROLLER
+        internal static Package ForHandoff(TaskInput input, byte[] scratch) {
+            return ParseCore(input, ReadPurpose.Handoff, scratch);
+        }
+#endif
+
+        private static Package ParseCore(TaskInput input, ReadPurpose purpose, byte[] file) {
+            bool editing = purpose == ReadPurpose.Inspect;
+            var container = input.Read(file, editing);
             var task = container.Task;
             var policy = container.Policy;
 
@@ -230,11 +225,11 @@ namespace PwshPushpin.Runtime {
             }
 
             // Verify all policy bytes, including DPAPI metadata.
-            if (policy.Length <= 32) {
+            if (policy.Length <= TaskLimits.DigestBytes) {
                 throw new InvalidDataException("Truncated policy.");
             }
 
-            byte[] expected = HashRange(policy, 32, policy.Length - 32);
+            byte[] expected = TaskDigest.Compute(policy, TaskLimits.DigestBytes, policy.Length - TaskLimits.DigestBytes);
 
             for (int k = 0; k < expected.Length; k++) {
                 if (expected[k] != policy[k]) {
@@ -242,13 +237,14 @@ namespace PwshPushpin.Runtime {
                 }
             }
 
-            var encrypted = new byte[policy.Length - 32];
-            Buffer.BlockCopy(policy, 32, encrypted, 0, encrypted.Length);
+            var encrypted = new byte[policy.Length - TaskLimits.DigestBytes];
+            Buffer.BlockCopy(policy, TaskLimits.DigestBytes, encrypted, 0, encrypted.Length);
             policy = encrypted;
 
-            using (var config = new BinaryReader(new MemoryStream(ProtectedData.Unprotect(policy, Hash(task), Scope)), Encoding.UTF8)) {
-                if (config.ReadString() != "PwshPushpin.Policy/2") {
-                    throw new InvalidDataException("Unknown policy version.");
+            using (var config = new BinaryReader(new MemoryStream(ProtectedData.Unprotect(policy, TaskDigest.Compute(task), Scope)), Encoding.UTF8)) {
+                string revision = config.ReadString();
+                if (revision != "PwshPushpin.Policy/2") {
+                    throw new InvalidDataException("Unsupported standalone task policy. Use the module that created the task.");
                 }
 
                 string mode = config.ReadString();
@@ -257,39 +253,25 @@ namespace PwshPushpin.Runtime {
                     throw new InvalidDataException("Trailing policy bytes.");
                 }
 
-                var pkg = ReadData(container.Image, task, mode, keep, launchOnly);
+                var pkg = ReadData(container.Image, task, mode, keep, purpose);
+                if (editing) {
+                    pkg.original = file;
+                }
+
+#if !STANDARD_PUSHPIN
+                var layer = input.Decoration;
+                if (layer != null && pkg.Data.Administrator) {
+                    throw new InvalidDataException("A prewarm layer requires a standard user task.");
+                }
+
+                pkg.decoration = layer;
+#endif
+#if PUSHPIN_EXE
+                pkg.Runners = CompactRunnerFiles.ForBase(container.Image, pkg.RuntimeId);
+#endif
                 pkg.UsesResource = container.UsesResource;
                 return pkg;
             }
-        }
-
-        private static byte[] HashRange(byte[] bytes, int offset, int length) {
-            using (var sha = SHA256.Create()) {
-                return sha.ComputeHash(bytes, offset, length);
-            }
-        }
-
-        public byte[] WithPolicy(string mode, bool keep) {
-            ValidatePolicy(mode, keep);
-            byte[] policy;
-
-            using (var data = new MemoryStream()) {
-                using (var writer = new BinaryWriter(data, Encoding.UTF8)) {
-                    writer.Write("PwshPushpin.Policy/2");
-                    writer.Write(mode);
-                    writer.Write(keep);
-                    writer.Flush();
-
-                    policy = ProtectedData.Protect(data.ToArray(), Hash(task), Scope);
-                }
-            }
-
-            byte[] block = new byte[32 + policy.Length];
-            Buffer.BlockCopy(Hash(policy), 0, block, 0, 32);
-            Buffer.BlockCopy(policy, 0, block, 32, policy.Length);
-            policy = block;
-
-            return TaskContainer.Write(image, task, policy);
         }
     }
 }

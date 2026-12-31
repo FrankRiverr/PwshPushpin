@@ -33,6 +33,7 @@ $script:PushpinRoot = $PSScriptRoot
 . "$PSScriptRoot\Private\PathManager\VariableBindings.ps1"
 . "$PSScriptRoot\Private\PathManager\SessionSnapshot.ps1"
 . "$PSScriptRoot\Private\PathManager\Save-CommandBindings.ps1"
+. "$PSScriptRoot\Private\PathManager\FullSnapshot.ps1"
 
 . "$PSScriptRoot\Private\Core\WindowPolicy.ps1"
 . "$PSScriptRoot\Private\Core\Package.ps1"

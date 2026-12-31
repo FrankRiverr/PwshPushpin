@@ -37,16 +37,8 @@ function Get-PushpinFileSystemDrives {
     $drives
 }
 
-function Get-PushpinVariableData {
-    param($Task, [object[]]$Frames, $References, [string]$Snapshot = 'Auto')
-
-    $graph = New-PushpinGraph
-    $caller = @{
-        Frames = $Frames
-        Locals = @(foreach ($frame in $Frames) {
-                $frame.GetFrameVariables()
-            })
-    }
+function Get-PushpinSessionSettings {
+    param($Caller, $Task, $Graph)
 
     $options = @{}
 
@@ -55,37 +47,56 @@ function Get-PushpinVariableData {
     'PSNativeCommandArgumentPassing', 'PSModuleAutoLoadingPreference', 'FormatEnumerationLimit', 'ErrorView', 'OFS'
 
     foreach ($name in $preferenceNames) {
-        $pref = Find-PushpinBinding $caller $name '' $null
+        $pref = Find-PushpinBinding $Caller $name '' $null
         if ($pref) {
             $value = $pref.Value
             if ($value -is [Enum]) {
                 $value = $value.ToString()
             }
 
-            $options[$name] = ConvertTo-PushpinValue $value $graph
+            $options[$name] = ConvertTo-PushpinValue $value $Graph
         }
     }
 
     $defaults = @{}
 
-    $boundDefaults = Find-PushpinBinding $caller 'PSDefaultParameterValues' '' $null
+    $boundDefaults = Find-PushpinBinding $Caller 'PSDefaultParameterValues' '' $null
     if ($boundDefaults -and $boundDefaults.Value) {
         foreach ($entry in $boundDefaults.Value.GetEnumerator()) {
             try {
-                $defaults[$entry.Key] = ConvertTo-PushpinValue $entry.Value $graph
+                $defaults[$entry.Key] = ConvertTo-PushpinValue $entry.Value $Graph
             } catch {
                 Add-PushpinDiagnostic $Task "Unsupported default parameter '$($entry.Key)'."
             }
         }
     }
 
-    $encoding = Find-PushpinBinding $caller 'OutputEncoding' '' $null
+    $encoding = Find-PushpinBinding $Caller 'OutputEncoding' '' $null
 
-    $skip = Get-PushpinReservedNames $preferenceNames
-    $records = Get-PushpinVariableRecords $caller $References $Task $graph $skip
-    $choice = Select-PushpinSnapshot $Snapshot $Task $References $records
-    if ($choice.AllVariables) {
-        Add-PushpinGlobalVariables $records $graph $skip
+    @{
+        Options  = $options
+        Defaults = $defaults
+        CodePage = $encoding.Value.CodePage
+        Reserved = Get-PushpinReservedNames $preferenceNames
+    }
+}
+
+function Get-PushpinVariableData {
+    param($Task, $Caller, $References, [string]$Snapshot = 'Auto')
+
+    $graph = New-PushpinGraph
+    $settings = Get-PushpinSessionSettings $Caller $Task $graph
+    $skip = $settings.Reserved
+    if ($Snapshot -eq 'Full') {
+        $records = Get-PushpinFullRecords $Caller $References[0] $Task $graph $skip
+        $choice = Get-PushpinFullSnapshot $Task
+    } else {
+        $needs = Get-PushpinSnapshotRequirements $References $Task
+        $records = Get-PushpinVariableRecords $Caller $needs $Task $graph $skip
+        $choice = Select-PushpinSnapshot $Snapshot $Task $needs $records
+        if ($choice.AllVariables) {
+            Add-PushpinGlobalVariables $records $graph $skip
+        }
     }
 
     $payload = @{
@@ -95,22 +106,26 @@ function Get-PushpinVariableData {
         Records         = @($records.Values)
         Nodes           = $graph.Nodes.ToArray()
 
-        Options         = $options
-        Defaults        = $defaults
+        Options         = $settings.Options
+        Defaults        = $settings.Defaults
         Drives          = Get-PushpinFileSystemDrives
         Applications    = $References[0].Applications
         LoadedModules   = $References[0].LoadedModules
         Imports         = $References[0].Imports
         Assemblies      = $choice.Files
 
-        Encoding        = $encoding.Value.CodePage
+        Encoding        = $settings.CodePage
         InputCodePage   = [Console]::InputEncoding.CodePage
         OutputCodePage  = [Console]::OutputEncoding.CodePage
         Culture         = [Globalization.CultureInfo]::CurrentCulture.Name
         UICulture       = [Globalization.CultureInfo]::CurrentUICulture.Name
     }
 
-    $Task.Compact = (!$Task.LoadProfile -and !$Task.Modules.Count -and !$Task.Aliases.Count -and !$choice.Files.Count -and
+    if ($Snapshot -eq 'Full') {
+        $payload.RemovedCommands = $References[0].RemovedCommands.ToArray()
+    }
+
+    $Task.Compact = ($Snapshot -ne 'Full' -and !$Task.LoadProfile -and !$Task.Modules.Count -and !$Task.Aliases.Count -and !$choice.Files.Count -and
         !$payload.Applications.psbase.Count -and !($records.Values.Scope -contains 'local'))
     [Management.Automation.PSSerializer]::Serialize($payload, 16)
 }

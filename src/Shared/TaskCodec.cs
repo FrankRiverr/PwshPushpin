@@ -10,54 +10,16 @@ namespace PwshPushpin.Runtime {
 #endif
     // Field order is part of the file format. Both plans carry the environment
     // because initializing PowerShell and its modules can change process state.
-    internal static class TaskCodec {
+    internal static partial class TaskCodec {
         private const string Launch = "PwshPushpin.Launch/2";
         private const string Session = "PwshPushpin.Session/2";
+        private const string CompressedSession = "PwshPushpin.Session/3";
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
-
-        internal static byte[] WriteLaunch(TaskData task) {
-            return Encode(Launch, task);
-        }
-
-        internal static byte[] WriteSession(TaskData task) {
-            return Encode(Session, task);
-        }
-
-        private static byte[] Encode(string format, TaskData task) {
-            using (var buffer = new MemoryStream()) {
-                using (var writer = new BinaryWriter(buffer, Utf8)) {
-                    writer.Write(format);
-                    if (format == Launch) {
-                        writer.Write(task.Engine);
-                    }
-
-                    writer.Write(task.DirectoryName);
-                    if (format == Launch) {
-                        writer.Write(task.LoadProfile);
-                        writer.Write(task.Administrator);
-                    }
-
-                    writer.Write(task.RecordLastStatement);
-                    if (format == Launch) {
-                        writer.Write(task.Compact);
-                        writer.Write(task.OutputMode);
-                        WriteMap(writer, task.Environment);
-                        WriteMap(writer, task.Dependencies);
-                        WriteList(writer, task.Diagnostics);
-                    } else {
-                        WriteBindings(writer, task);
-                    }
-
-                    writer.Flush();
-                    return buffer.ToArray();
-                }
-            }
-        }
 
         internal static TaskData Decode(byte[] payload) {
             using (var reader = new BinaryReader(new MemoryStream(payload), Utf8)) {
                 string format = reader.ReadString();
-                if (format != Launch && format != Session) {
+                if (format != Launch && format != Session && format != CompressedSession) {
                     throw new InvalidDataException("Unsupported task data version. Regenerate the task with New-Starter.");
                 }
 
@@ -80,7 +42,12 @@ namespace PwshPushpin.Runtime {
                     ReadMap(reader, task.Dependencies);
                     ReadList(reader, task.Diagnostics);
                 } else {
+#if PUSHPIN_EXE
+                    throw new InvalidDataException("Expected a launch plan.");
+#else
+                    task.CompressedVariables = format == CompressedSession;
                     ReadBindings(reader, task);
+#endif
                 }
 
                 if (reader.BaseStream.Position != payload.Length) {
@@ -91,25 +58,17 @@ namespace PwshPushpin.Runtime {
             }
         }
 
-        private static void WriteBindings(BinaryWriter writer, TaskData task) {
-            writer.Write(task.NativeMode ?? "");
-            writer.Write(task.AutoLoad ?? "");
-            writer.Write(task.Variables ?? "");
-
-            WriteMap(writer, task.Environment);
-            WriteMap(writer, task.Aliases);
-            WriteList(writer, task.Modules);
-        }
-
+#if !PUSHPIN_EXE
         private static void ReadBindings(BinaryReader reader, TaskData task) {
             task.NativeMode = reader.ReadString();
             task.AutoLoad = reader.ReadString();
-            task.Variables = reader.ReadString();
+            task.Variables = task.CompressedVariables ? TaskVariableBlock.Read(reader, Utf8) : reader.ReadString();
 
             ReadMap(reader, task.Environment);
             ReadMap(reader, task.Aliases);
             ReadList(reader, task.Modules);
         }
+#endif
 
         private static string ReadOutputMode(BinaryReader reader) {
             string mode = reader.ReadString();
@@ -120,28 +79,11 @@ namespace PwshPushpin.Runtime {
             return mode;
         }
 
-        private static void WriteMap(BinaryWriter writer, Dictionary<string, string> map) {
-            writer.Write(map.Count);
-
-            foreach (var item in map) {
-                writer.Write(item.Key);
-                writer.Write(item.Value);
-            }
-        }
-
         private static void ReadMap(BinaryReader reader, Dictionary<string, string> map) {
             int count = ReadCount(reader);
 
             for (int i = 0; i < count; ++i) {
                 map.Add(reader.ReadString(), reader.ReadString());
-            }
-        }
-
-        private static void WriteList(BinaryWriter writer, List<string> list) {
-            writer.Write(list.Count);
-
-            foreach (string value in list) {
-                writer.Write(value);
             }
         }
 

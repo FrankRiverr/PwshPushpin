@@ -61,7 +61,7 @@ $tested = & "$PSScriptRoot\installer\Test-Packages.ps1" -Msi $msiPath -PassThru
 
 $log = [IO.Directory]::CreateDirectory("$PSScriptRoot\lab\release-$([guid]::NewGuid().ToString('N').Substring(0,8))").FullName
 $suites = @(
-    'Help', 'Smoke', 'Isolation', 'Snapshots', 'Batch', 'Bindings', 'Scripts', 'Plans',
+    'Help', 'Smoke', 'Isolation', 'Snapshots', 'Full', 'Batch', 'Bindings', 'Scripts', 'Plans',
     'Editor', 'Completion', 'Revision', 'Trials', 'Listing', 'Console', 'Interruption'
 )
 

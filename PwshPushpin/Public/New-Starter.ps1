@@ -26,14 +26,24 @@
     Destination EXE. Defaults to .\pushpin.exe. The folder
     must exist. An existing recognized Pushpin is replaced.
     .PARAMETER Snapshot
-    Auto (default) selects a tier from static dependencies.
+    Auto (default) selects Light, Medium or Max from static dependencies.
     Light   Environment, working directory and basic settings.
     Medium  Adds variables, functions, aliases and modules.
     Max     Adds supported file-backed .NET assemblies.
-    A fixed tier fails if a detected dependency needs more.
+    Full    Saves all supported session data without analyzing the
+            task for dependencies. Includes unused data and may
+            include secrets. Requires isolated execution.
+    Light and Medium fail if a detected dependency needs more.
     .PARAMETER StrictSnapshot
     Fail on snapshot diagnostics that would normally produce
     warnings. Static checks cannot detect every dependency.
+    .PARAMETER Prewarm
+    Wrap the standalone EXE in a removable prewarm layer that tries
+    the local manager before ordinary startup. The default EXE has
+    no manager client. Requires a standard user task.
+    .PARAMETER Group
+    Select a task group by ID and enable prewarm. Defaults to group 1.
+    A busy or missing group allows ordinary startup before commitment.
     .PARAMETER Engine
     Record the current engine by default. Choose pwsh,
     powershell (5.1) or an absolute path to either EXE.
@@ -83,8 +93,8 @@
         [Parameter(Mandatory, ParameterSetName = 'Custom')][ValidateNotNull()][object]$Reader,
         [Parameter(ParameterSetName = 'Interactive')][switch]$DraftHistory = $true,
         [ValidateSet('Command', 'Object', 'Result')][string]$OutputMode = 'Command',
-        [ValidateSet('Auto', 'Light', 'Medium', 'Max')][string]$Snapshot = 'Auto',
-        [switch]$StrictSnapshot,
+        [ValidateSet('Auto', 'Light', 'Medium', 'Max', 'Full')][string]$Snapshot = 'Auto',
+        [switch]$StrictSnapshot, [switch]$Prewarm, [ValidateNotNullOrEmpty()][string]$Group,
         [string]$OutputFile = 'pushpin.exe',
         [ValidateNotNullOrEmpty()][string]$Engine,
         [switch]$LoadProfile,
@@ -100,6 +110,7 @@
 
     $ErrorActionPreference = 'Stop'
     $policy = Resolve-PushpinPolicy $PSBoundParameters
+    $targetGroup = Resolve-PushpinGroup $PSBoundParameters $null $RunAsAdministrator
     $file = Resolve-PushpinPath $OutputFile
     if (!$PSCmdlet.ShouldProcess($file, 'Create a single-file Pushpin')) {
         return
@@ -111,9 +122,10 @@
     }
 
     $context = @{
-        Frames             = @(Get-PSCallStack | Select-Object -Skip 1)
+        Caller             = @{ Session = $PSCmdlet.SessionState }
         BoundModule        = $ScriptBlock.Module
 
+        Group              = $targetGroup
         Engine             = $Engine
         Snapshot           = $Snapshot
         LoadProfile        = $LoadProfile
@@ -122,6 +134,10 @@
         OutputMode         = $OutputMode
         StrictSnapshot     = $StrictSnapshot
         Policy             = $policy
+    }
+
+    if ($Snapshot -eq 'Full') {
+        $context.Caller.Frames = @(Get-PSCallStack | Select-Object -Skip 1)
     }
 
     if ($PSCmdlet.ParameterSetName -eq 'Interactive') {
