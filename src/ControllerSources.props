@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <DefineConstants>$(DefineConstants);DESKTOP_CONTROLLER</DefineConstants>
+    <Stage>$(MSBuildThisFileDirectory)..\lab\build</Stage>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(Stage)\BuildInfo.cs;$(Stage)\ControllerTemplates.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MachineLayout.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Controller\*.cs;$(MSBuildThisFileDirectory)Shared\*.cs;$(MSBuildThisFileDirectory)Launcher\*.cs" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+  </ItemGroup>
+</Project>

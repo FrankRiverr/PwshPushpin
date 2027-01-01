@@ -53,7 +53,7 @@ if (($index.Values | Sort-Object -Unique).Count -ne $index.Count) {
     -Destination "$Stage\ModuleTemplates.cs"
 $launcherSources = [IO.Directory]::GetFiles("$src\Launcher", '*.cs')
 $launcherSources += [IO.Directory]::GetFiles("$src\Authoring", '*.cs')
-$launcherSources += "$Stage\ControllerBuild.cs", "$Stage\ModuleTemplates.cs"
+$launcherSources += "$Stage\BuildInfo.cs", "$src\MachineLayout.cs", "$Stage\ControllerBuild.cs", "$Stage\ModuleTemplates.cs"
 $options = @(
     '/nologo', '/platform:anycpu', '/optimize+', '/r:System.Security.dll', '/r:System.Xml.Linq.dll'
     "/resource:$Stage\Pushpin.LocalEngine.dll,Pushpin.LocalEngine.dll"

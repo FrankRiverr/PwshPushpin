@@ -135,7 +135,7 @@ namespace PwshPushpin.Runtime {
                 }
 
                 string path = peer.MainModule.FileName;
-                return String.Equals(Path.GetFileName(path), "Pushpin.Controller.exe", StringComparison.OrdinalIgnoreCase) &&
+                return String.Equals(Path.GetFileName(path), MachineLayout.Manager, StringComparison.OrdinalIgnoreCase) &&
                     FileDigest(path) == expected && !peer.HasExited && pid == PrewarmWire.Peer(pipe, server);
             }
         }

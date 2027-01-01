@@ -6,7 +6,7 @@ using System.Threading;
 namespace PwshPushpin.Runtime {
     internal sealed class ControlServer {
         private const int IdleCheckMs = 500;
-        private readonly string maintenanceFile = Path.Combine(AppContext.BaseDirectory, "Pushpin.Maintenance");
+        private readonly string maintenanceFile = Path.Combine(AppContext.BaseDirectory, MachineLayout.Maintenance);
         private volatile bool closing;
         private bool Closing => closing || File.Exists(maintenanceFile);
 

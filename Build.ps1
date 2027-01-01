@@ -25,6 +25,9 @@ $fileVersion = "$stage\FileVersion.cs"
 $attribute = '[assembly: System.Reflection.AssemblyFileVersion("' + $version + '.0")]'
 [IO.File]::WriteAllText($fileVersion, $attribute, [Text.Encoding]::ASCII)
 
+$buildInfo = 'internal static class BuildInfo { internal const string Version = "' + $version + '"; }'
+[IO.File]::WriteAllText("$stage\BuildInfo.cs", $buildInfo, [Text.Encoding]::ASCII)
+
 $layout = @(& "$build\Get-LauncherLayout.ps1")
 if ($LauncherModule) {
     & "$build\Copy-LauncherSet.ps1" -ModuleDirectory $LauncherModule -Layout $layout -Stage $stage -Version $version
@@ -32,9 +35,7 @@ if ($LauncherModule) {
     & "$build\Build-LauncherSet.ps1" -Compiler $compiler -Stage $stage -Layout $layout -Version $version
 }
 
-$buildInfo = 'internal static class BuildInfo { internal const string Version = "' + $version + '"; }'
-[IO.File]::WriteAllText("$stage\BuildInfo.cs", $buildInfo, [Text.Encoding]::ASCII)
-$registration = [IO.Directory]::GetFiles("$src\Registration", '*.cs') + @("$stage\BuildInfo.cs", $fileVersion)
+$registration = [IO.Directory]::GetFiles("$src\Registration", '*.cs') + @("$stage\BuildInfo.cs", "$src\MachineLayout.cs", $fileVersion)
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ /r:Microsoft.CSharp.dll /r:System.Xml.Linq.dll `
     "/out:$stage\Pushpin.Startup.exe" @registration
 if ($LASTEXITCODE) {

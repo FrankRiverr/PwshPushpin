@@ -7,19 +7,17 @@ using System.Text;
 namespace PwshPushpin.Registration {
     internal sealed class Installation {
         internal const string Helper = "Pushpin.Startup.exe";
-        internal const string Manager = "Pushpin.Controller.exe";
-        internal const string Marker = "Pushpin.Maintenance";
+        internal const string Manager = MachineLayout.Manager;
+        internal const string Marker = MachineLayout.Maintenance;
         internal readonly string DirectoryName, Prefix;
         internal readonly bool Machine;
         private readonly string family;
 
         internal Installation(bool installer) {
-            string modules = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-                "PowerShell", "Modules", "PwshPushpin");
-            string target = Path.Combine(modules, BuildInfo.Version, "Private", "Launcher");
+            string target = MachineLayout.Launchers;
             DirectoryName = installer ? target : Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
             Machine = String.Equals(DirectoryName, target, StringComparison.OrdinalIgnoreCase);
-            family = Machine ? modules : DirectoryName;
+            family = Machine ? MachineLayout.ModuleRoot : DirectoryName;
             using (var hash = SHA256.Create()) {
                 byte[] digest = hash.ComputeHash(Encoding.UTF8.GetBytes(family.ToUpperInvariant()));
                 Prefix = "PwshPushpin.Login." + BitConverter.ToString(digest, 0, 12).Replace("-", "") + ".";

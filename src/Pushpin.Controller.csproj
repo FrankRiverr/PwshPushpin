@@ -1,20 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="ControllerSources.props" />
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0-windows</TargetFramework>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PublishAot>true</PublishAot>
     <OptimizationPreference>Size</OptimizationPreference>
     <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
     <AssemblyName>Pushpin.Controller</AssemblyName>
-    <EnableDefaultItems>false</EnableDefaultItems>
-    <DefineConstants>$(DefineConstants);DESKTOP_CONTROLLER</DefineConstants>
-    <Stage>$(MSBuildProjectDirectory)\..\lab\build</Stage>
-    <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="$(Stage)\ControllerTemplates.cs;Controller\*.cs;Shared\*.cs;Launcher\*.cs" />
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
     <LinkerArg Include="/PDBALTPATH:Pushpin.Controller.pdb" />
     <EmbeddedResource Include="$(Stage)\Pushpin.LocalEngine.dll;$(Stage)\Execute.ps1;$(Stage)\Batch.ps1;$(Stage)\Direct.ps1;$(Stage)\Quick.ps1;Runtime\Debug.ps1;Runtime\Wait.ps1;Runtime\Preset.ps1">
       <LogicalName>%(Filename)%(Extension)</LogicalName>
