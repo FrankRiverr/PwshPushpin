@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][object[]]$Layout,
-    [Parameter(Mandatory)][Collections.IDictionary]$Published,
+    [Parameter(Mandatory)][Collections.IDictionary[]]$Published,
     [Parameter(Mandatory)][string]$Destination,
     [Collections.IDictionary]$Current
 )
@@ -27,14 +27,16 @@ $lines = @(
         $name = $item.Name
         $role = $item.Role
         $currentId = if ($Current) { Get-DigestLiteral $Current[$name] $name } else { 'null' }
-        $releaseId = if ($Published.Contains("$name.bin") -and !$item.IsLayer) {
-            Get-DigestLiteral $Published["$name.bin"] $name
-        } else {
-            'null'
+        $releaseIds = foreach ($set in $Published) {
+            if ($set.Contains("$name.bin")) {
+                Get-DigestLiteral $set["$name.bin"] $name
+            } else {
+                'null'
+            }
         }
 
         '            new TemplateDefinition("{0}", TemplateRole.{1}, {2}, {3}, {4}),' -f
-            $name, $role, $item.MinimumBuild, $currentId, $releaseId
+            $name, $role, $item.MinimumBuild, $currentId, ($releaseIds -join ', ')
     }
 
     '        };'

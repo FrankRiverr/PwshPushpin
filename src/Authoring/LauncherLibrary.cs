@@ -6,11 +6,15 @@ namespace PwshPushpin.Runtime {
         public string Name { get; private set; }
         public string Catalog { get; private set; }
         public string Decorator { get; private set; }
+        public string DecoratorCatalog { get; private set; }
 
-        internal LauncherInfo(TemplateDefinition entry, bool published, TemplateDefinition layer) {
-            Name = entry.Name;
-            Catalog = published ? "Published" : "Current";
-            Decorator = layer == null ? null : layer.Name;
+        internal LauncherInfo(TemplateVersion entry, TemplateVersion layer) {
+            Name = entry.Definition.Name;
+            Catalog = entry.Current ? "Current" : "Published";
+            if (layer != null) {
+                Decorator = layer.Definition.Name;
+                DecoratorCatalog = layer.Current ? "Current" : "Published";
+            }
         }
     }
 
@@ -29,7 +33,7 @@ namespace PwshPushpin.Runtime {
             this.windowsBuild = windowsBuild;
         }
 
-        private TemplateDefinition RequireBase(string id, bool administrator) {
+        private TemplateVersion RequireBase(string id, bool administrator) {
             var entry = catalog.FindBase(id, administrator);
             if (entry == null) {
                 throw new InvalidDataException(UnknownRuntime);
@@ -39,18 +43,18 @@ namespace PwshPushpin.Runtime {
         }
 
         public LauncherInfo Identify(string id, bool administrator, string decoratorId) {
-            TemplateDefinition entry, layer;
+            TemplateVersion entry, layer;
             if (!catalog.TryIdentify(id, administrator, decoratorId, out entry, out layer)) {
                 throw new InvalidDataException(entry == null ? UnknownRuntime :
                     "The prewarm layer does not match this base launcher.");
             }
 
-            return new LauncherInfo(entry, id == entry.PublishedId, layer);
+            return new LauncherInfo(entry, layer);
         }
 
         public void RequireCurrent(string id, bool administrator) {
             var entry = RequireBase(id, administrator);
-            if (entry.CurrentId != id) {
+            if (!entry.Current) {
                 throw new InvalidDataException(PublishedTarget);
             }
         }
@@ -62,7 +66,7 @@ namespace PwshPushpin.Runtime {
 
         public byte[] ReadLayer(string directory, string runtimeId) {
             var entry = RequireBase(runtimeId, false);
-            return Read(directory, LauncherCatalog.Select(entry.LayerFor(runtimeId), windowsBuild));
+            return Read(directory, LauncherCatalog.Select(entry.RequiredLayer, windowsBuild));
         }
 
         private static byte[] Read(string directory, TemplateDefinition entry) {
@@ -74,7 +78,7 @@ namespace PwshPushpin.Runtime {
 
             var image = File.ReadAllBytes(file.FullName);
             string digest = Package.Digest(image);
-            if (entry.PublishedId == digest) {
+            if (entry.WasPublished(digest)) {
                 throw new InvalidDataException(PublishedTarget);
             }
 

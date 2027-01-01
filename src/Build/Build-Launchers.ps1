@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][string]$Compiler,
     [Parameter(Mandatory)][string]$Stage,
     [Parameter(Mandatory)][object[]]$Layout,
-    [Parameter(Mandatory)][Collections.IDictionary]$Published,
+    [Parameter(Mandatory)][Collections.IDictionary[]]$Published,
     [Parameter(Mandatory)][version]$Version
 )
 
@@ -91,8 +91,12 @@ $catalog = & "$src\Get-RunnerCatalog.ps1" -Templates $bases -Resources $resource
 [IO.File]::WriteAllLines("$Stage\RunnerCatalog.cs", [string[]]$catalog, [Text.Encoding]::ASCII)
 
 $publishedIds = foreach ($user in $users) {
-    $digest = $Published["$($user.Name).bin"]
-    if ($digest) {
+    foreach ($set in $Published) {
+        $digest = $set["$($user.Name).bin"]
+        if (!$digest) {
+            continue
+        }
+
         if ($digest -cnotmatch '^[0-9A-F]{64}$') {
             throw 'Invalid published user template.'
         }

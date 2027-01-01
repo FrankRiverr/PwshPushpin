@@ -3,12 +3,17 @@
 param(
     [Parameter(Mandatory)][string]$ModuleDirectory,
     [Parameter(Mandatory)][string]$Stage,
+    [Parameter(Mandatory)][version]$Version,
     [Parameter(Mandatory)][object[]]$Layout
 )
 
 $ErrorActionPreference = 'Stop'
 $source = Join-Path (Get-Item -LiteralPath $ModuleDirectory).FullName 'Private\Launcher'
 $release = (Import-PowerShellDataFile -LiteralPath "$PSScriptRoot\LauncherLayout.psd1").Release
+
+if ($Version.ToString() -notin $release.CompatibleModules) {
+    throw "The published runtime is incompatible with module $Version. Run Build.ps1 without -LauncherModule."
+}
 
 function Read-ReleaseFile {
     param([string]$Name, [string]$ExpectedDigest)

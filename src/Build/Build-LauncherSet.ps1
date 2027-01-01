@@ -21,7 +21,9 @@ if ($LASTEXITCODE -or ![IO.File]::Exists($sma)) {
 $assemblies = "$src\AssemblyState.cs", "$src\AssemblyRestore.cs", "$Stage\FileVersion.cs"
 $shared = [IO.Directory]::GetFiles("$src\Shared", '*.cs')
 $common = @($assemblies) + @($shared)
-$published = Import-PowerShellDataFile -LiteralPath "$root\PwshPushpin\Private\Core\Runtime.lock.psd1"
+$original = Import-PowerShellDataFile -LiteralPath "$root\PwshPushpin\Private\Core\Runtime.lock.psd1"
+$catalog = Import-PowerShellDataFile -LiteralPath "$PSScriptRoot\LauncherLayout.psd1"
+$published = @($original) + @($catalog.PublishedSets)
 
 & "$PSScriptRoot\Build-Runners.ps1" -Compiler $Compiler -PowerShellAssembly $sma -CommonSources $common -Stage $Stage
 & "$PSScriptRoot\Write-LauncherCatalog.ps1" -Layout $Layout -Published $published -Destination "$Stage\ControllerTemplates.cs"
