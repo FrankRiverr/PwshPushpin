@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\src\ControllerSources.props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <StartupObject>PwshPushpin.Tests.ControllerRules</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="ControllerRules.cs" />
+  </ItemGroup>
+</Project>
