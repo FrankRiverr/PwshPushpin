@@ -31,9 +31,13 @@ try {
     } while ($clock.Elapsed.TotalSeconds -lt 15)
 
     Assert-Guest ($before.Count -eq 2) 'Wait for both signed-in pools to refill.'
-    foreach ($operation in 'status','start','stop') {
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $operations = if ($session -eq 0) { 'status','start','stop' } else { 'status','stop' }
+    foreach ($operation in $operations) {
         $message = & $path $operation 2>&1
-        Assert-Guest ($LASTEXITCODE -eq 1 -and ($message -join ' ') -like '*standard non-elevated*') "Unexpected elevated $operation response."
+        $unsupported = $LASTEXITCODE -eq 1 -and ($message -join ' ') -like '*interactive standard or elevated desktop*'
+        $missing = $session -gt 0 -and $LASTEXITCODE -eq 3 -and ($message -join ' ') -like '*No matching*'
+        Assert-Guest ($unsupported -or $missing) "Another sign-in received an unexpected $operation response."
     }
 
     $destination = Join-Path $PSScriptRoot "..\lab\elevated-$([guid]::NewGuid().ToString('N').Substring(0,8)).exe"
@@ -56,7 +60,7 @@ try {
         $result.ProcessId -notin $before) 'An elevated caller did not retain its original session and token on cold fallback.'
     $after = @(Get-TestStandbys)
     Assert-Guest (!$manager.HasExited -and ($before -join ',') -ceq ($after -join ',')) 'An elevated call altered the standard desktop pool.'
-    'PASS elevated control requests refused, ordinary fallback preserved existing elevation and both desktop workers.'
+    'PASS another sign-in could not manage the standard desktop. Cold fallback preserved elevation and both workers.'
 } finally {
     $manager.Dispose()
 }

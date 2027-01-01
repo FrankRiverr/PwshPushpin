@@ -8,7 +8,7 @@ namespace PwshPushpin.Runtime {
             try {
 #if DESKTOP_CONTROLLER
                 var package = Package.Open(path);
-                var catalog = new DispatchReader();
+                var catalog = new DispatchReader(ControllerPolicy.Current);
                 if (!catalog.Supports(package)) {
                     throw new InvalidDataException("The manager accepts recognized user templates only.");
                 }

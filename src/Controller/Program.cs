@@ -10,8 +10,8 @@ namespace PwshPushpin.Runtime {
                 var options = new ControllerOptions(args);
                 return options.Command switch {
                     "run" => RunTask(options),
-                    "terminal" => new TerminalClient(new TerminalOptions(options), entered).Run(),
-                    "start" or "serve" or "validate" => Service(options.Command, ServiceOptions.Parse(options)),
+                    "terminal" => new TerminalClient(new TerminalOptions(options, ControllerPolicy.Current), entered).Run(),
+                    "start" or "serve" or "validate" => Service(options.Command, ServiceOptions.Parse(options, ControllerPolicy.Current)),
                     _ => SimpleCommand(options)
                 };
             } catch (Exception ex) {
@@ -39,7 +39,8 @@ namespace PwshPushpin.Runtime {
                 return 0;
             }
 
-            RequireDesktop();
+            DesktopIdentity.Current.RequireInteractive();
+            options.Policy.CheckFile(Environment.ProcessPath);
             return command == "start" ? ControlClient.Start(options) : new ControlServer().Serve(options);
         }
 
@@ -50,7 +51,7 @@ namespace PwshPushpin.Runtime {
                     Help();
                     return 0;
                 case "config-path":
-                    Console.WriteLine(PoolConfiguration.DefaultPath);
+                    Console.WriteLine(ControllerPolicy.Current.ConfigPath);
                     return 0;
                 case "register":
                 case "unregister":
@@ -58,17 +59,11 @@ namespace PwshPushpin.Runtime {
                     return StartupClient.Execute(options.Command);
                 case "status":
                 case "stop":
-                    RequireDesktop();
+                    DesktopIdentity.Current.RequireInteractive();
                     var operation = options.Command == "stop" ? ControlOperation.Stop : ControlOperation.Status;
                     return ControlClient.Execute(operation);
                 default:
                     throw new ArgumentException("Unknown controller command. Use help.");
-            }
-        }
-
-        private static void RequireDesktop() {
-            if (!DesktopIdentity.Current.Available) {
-                throw new InvalidOperationException("Use a standard non-elevated desktop session.");
             }
         }
 

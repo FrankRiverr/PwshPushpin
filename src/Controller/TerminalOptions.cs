@@ -14,16 +14,16 @@ namespace PwshPushpin.Runtime {
         internal bool Profile { get; }
         internal bool Metrics { get; }
 
-        internal TerminalOptions(ControllerOptions args) {
+        internal TerminalOptions(ControllerOptions args, ControllerPolicy policy) {
             var flags = args.Flags("--cold", "--profile", "--preset", "--inherit", "--metrics",
                 "--refill-ms", "--pwsh", "--group", "--config");
-            var config = PoolConfiguration.Load(flags.GetValueOrDefault("--config"));
+            var config = PoolConfiguration.Load(flags.GetValueOrDefault("--config"), policy);
             Group = flags.TryGetValue("--group", out string selected) ? PrewarmGroup.Normalize(selected) :
                 config?.TerminalGroup ?? PrewarmGroup.Default;
             var target = config?.Pools.FirstOrDefault(p => p.Group == Group && p.Terminal);
 
             CorePath = EngineLocator.Resolve(flags.GetValueOrDefault("--pwsh") ?? config?.CorePath, true);
-            Fresh = !flags.ContainsKey("--inherit") && (target?.Fresh ?? true);
+            Fresh = policy.ResolveFresh(flags.ContainsKey("--inherit") ? false : target?.Fresh);
             Profile = flags.ContainsKey("--profile");
             Cold = flags.ContainsKey("--cold");
             Metrics = flags.ContainsKey("--metrics");

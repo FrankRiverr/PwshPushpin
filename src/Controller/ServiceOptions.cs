@@ -5,17 +5,23 @@ using System.Linq;
 
 namespace PwshPushpin.Runtime {
     internal sealed class ServiceOptions {
+        internal ControllerPolicy Policy { get; }
         internal IReadOnlyList<PoolSpec> Pools { get; }
         internal int IdleSeconds { get; }
         internal string ServeArguments { get; }
 
-        private ServiceOptions(IReadOnlyList<PoolSpec> pools, int idleSeconds, string arguments) {
+        private ServiceOptions(ControllerPolicy policy, IReadOnlyList<PoolSpec> pools, int idleSeconds, string arguments) {
+            foreach (var engine in pools.Where(p => p.Engine == "pwsh").Select(p => p.CorePath).Distinct()) {
+                policy.CheckFile(engine);
+            }
+
+            Policy = policy;
             Pools = pools;
-            IdleSeconds = idleSeconds;
+            IdleSeconds = policy.IdleTimeout(idleSeconds);
             ServeArguments = arguments;
         }
 
-        internal static ServiceOptions Parse(ControllerOptions args) {
+        internal static ServiceOptions Parse(ControllerOptions args, ControllerPolicy policy) {
             string selection = args.Next()?.ToLowerInvariant();
             string idle = args.Next();
             string path = args.Next();
@@ -27,19 +33,19 @@ namespace PwshPushpin.Runtime {
             }
 
             if (!inline) {
-                var config = PoolConfiguration.Load(options.GetValueOrDefault("--config"));
+                var config = PoolConfiguration.Load(options.GetValueOrDefault("--config"), policy);
                 if (config != null) {
-                    return new ServiceOptions(config.Pools, config.IdleSeconds, " --config \"" + config.FileName + "\"");
+                    return new ServiceOptions(policy, config.Pools, config.IdleSeconds, " --config \"" + config.FileName + "\"");
                 }
             }
 
             int seconds = idle == null ? 0 : ControllerOptions.Integer(idle);
-            bool fresh = !inline || options.ContainsKey("--fresh");
-            return Inline(selection ?? "both", seconds, path, fresh, options);
+            bool fresh = policy.ResolveFresh(inline ? options.ContainsKey("--fresh") : null);
+            return Inline(policy, selection ?? "both", seconds, path, fresh, options);
         }
 
-        private static ServiceOptions Inline(string selection, int idle, string path, bool fresh,
-                Dictionary<string, string> options) {
+        private static ServiceOptions Inline(ControllerPolicy policy, string selection, int idle, string path,
+                bool fresh, Dictionary<string, string> options) {
             if (selection is not ("both" or "pwsh" or "powershell")) {
                 throw new ArgumentException("Choose both, pwsh or powershell.");
             }
@@ -63,7 +69,7 @@ namespace PwshPushpin.Runtime {
             string arguments = " " + selection + " " + idle.ToString(CultureInfo.InvariantCulture) +
                 (core == null ? "" : " \"" + core + "\"") + " --group " + group +
                 " --slots " + string.Join(",", counts) + (fresh ? " --fresh" : "");
-            return new ServiceOptions(pools.AsReadOnly(), idle, arguments);
+            return new ServiceOptions(policy, pools.AsReadOnly(), idle, arguments);
         }
     }
 }

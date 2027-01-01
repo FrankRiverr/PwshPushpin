@@ -22,9 +22,10 @@ namespace PwshPushpin.Runtime {
         private int retryDelay = InitialRetryMs;
         private bool stopping;
 
-        internal DesktopPool(PoolSpec spec, PreparationQueue scheduling, DispatchReader reader) {
+        internal DesktopPool(WorkerProfile profile, PreparationQueue scheduling) {
+            this.profile = profile;
             this.scheduling = scheduling;
-            profile = new WorkerProfile(spec, reader);
+            var spec = profile.Spec;
             queue = new StandbyQueue(LostIdle);
             parallelism = Math.Min(spec.Capacity, scheduling.Parallelism);
 

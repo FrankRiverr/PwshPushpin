@@ -17,7 +17,7 @@ namespace PwshPushpin.Runtime {
                 throw new InvalidOperationException("Another desktop controller owns this session.");
             }
 
-            StandbyLease.RecoverAbandoned();
+            StandbyLease.RecoverAbandoned(options.Policy.WorkerRoot);
             using var registry = new PoolRegistry(options);
             Console.CancelKeyPress += Cancel;
             try {

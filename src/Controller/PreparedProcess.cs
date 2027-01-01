@@ -24,7 +24,7 @@ namespace PwshPushpin.Runtime {
 
         internal PreparedProcess(WorkerProfile profile) {
             Profile = profile;
-            Session = new SessionDirectory(profile.Temp);
+            Session = new SessionDirectory(profile.WorkerRoot);
 
             try {
                 bool hasPreset = profile.Spec.Preset != null;

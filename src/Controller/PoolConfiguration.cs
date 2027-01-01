@@ -12,26 +12,24 @@ namespace PwshPushpin.Runtime {
         internal string FileName { get; private set; }
         internal string TerminalGroup { get; private set; }
 
-        internal static string DefaultPath => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PwshPushpin", "prewarm.json");
-
-        internal static PoolConfiguration Load(string path) {
+        internal static PoolConfiguration Load(string path, ControllerPolicy policy) {
             if (path == null) {
-                path = DefaultPath;
+                path = policy.ConfigPath;
                 if (!File.Exists(path)) {
                     return null;
                 }
             }
 
-            return Read(path);
+            return Read(path, policy);
         }
 
-        private static PoolConfiguration Read(string path) {
+        private static PoolConfiguration Read(string path, ControllerPolicy policy) {
             var result = new PoolConfiguration { FileName = Path.GetFullPath(path) };
             if (result.FileName.StartsWith(@"\\", StringComparison.Ordinal)) {
                 throw new ArgumentException("Choose a local configuration file.");
             }
 
+            policy.CheckFile(result.FileName);
             using var file = File.OpenRead(result.FileName);
             using var json = JsonDocument.Parse(file);
             var root = json.RootElement;
@@ -47,7 +45,7 @@ namespace PwshPushpin.Runtime {
                     throw new InvalidDataException("Duplicate group " + id + ".");
                 }
 
-                result.AddGroup(id, group, folder);
+                result.AddGroup(id, group, folder, policy);
             }
 
             if (result.Pools.Count == 0) {
@@ -64,18 +62,19 @@ namespace PwshPushpin.Runtime {
             return result;
         }
 
-        private void AddGroup(string id, JsonElement group, string folder) {
+        private void AddGroup(string id, JsonElement group, string folder, ControllerPolicy policy) {
             int core = Count(group, "pwsh"), desktop = Count(group, "powershell");
             if (core == 0 && desktop == 0) {
                 throw new InvalidDataException("Group " + id + " has no workers.");
             }
 
-            bool fresh = !group.TryGetProperty("environment", out var value) || value.GetString() switch {
+            bool? requested = !group.TryGetProperty("environment", out var value) ? null : value.GetString() switch {
                 "windows" => true,
                 "inherit" => false,
                 _ => throw new InvalidDataException("Use windows or inherit for environment.")
             };
 
+            bool fresh = policy.ResolveFresh(requested);
             if (core > 0 && CorePath == null) {
                 throw new FileNotFoundException("Supply the absolute path of pwsh.exe in the configuration.");
             }
@@ -88,6 +87,8 @@ namespace PwshPushpin.Runtime {
                 CheckKeys(options, "preset", "prepareInput");
                 bool prepare = options.TryGetProperty("prepareInput", out var flag) && flag.GetBoolean();
                 string file = ResolvePath(options, "preset", folder);
+                policy.CheckPreload(prepare, file);
+
                 var preset = file == null ? null : new TerminalPreset(file);
                 pools.Add(PoolSpec.ForTerminal(id, core, fresh, CorePath, prepare, preset));
                 return;

@@ -18,7 +18,7 @@ namespace PwshPushpin.Runtime {
 
         internal bool Available {
             get {
-                if (Scope.Level != DesktopLevel.Standard) {
+                if (!Scope.Available) {
                     return false;
                 }
 

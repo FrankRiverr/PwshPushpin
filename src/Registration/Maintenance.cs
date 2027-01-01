@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Principal;
 using System.Threading;
 
 namespace PwshPushpin.Registration {
@@ -54,8 +55,11 @@ namespace PwshPushpin.Registration {
         }
 
         internal static int Login(Installation install) {
-            if (File.Exists(install.Signal)) {
-                return 0;
+            using (var identity = WindowsIdentity.GetCurrent()) {
+                if (File.Exists(install.Signal) || identity.IsSystem ||
+                        new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) {
+                    return 0;
+                }
             }
 
             var start = new ProcessStartInfo(install.ManagerPath, "start") {

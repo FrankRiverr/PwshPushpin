@@ -7,11 +7,11 @@ namespace PwshPushpin.Runtime {
     internal static class StandbyLease {
         private const string Marker = StandbyTicket.Marker;
 
-        internal static void RecoverAbandoned() {
+        internal static void RecoverAbandoned(string parent) {
             try {
                 // The protected ticket inside the session already records its owner and worker.
-                foreach (string root in Directory.EnumerateDirectories(Path.GetTempPath(), SessionDirectory.Prefix + "*")) {
-                    Recover(root);
+                foreach (string root in Directory.EnumerateDirectories(parent, SessionDirectory.Prefix + "*")) {
+                    Recover(root, parent);
                 }
             } catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) {
                 // Another session can be released during enumeration.
@@ -46,10 +46,10 @@ namespace PwshPushpin.Runtime {
             }
         }
 
-        private static bool Recover(string directory) {
+        private static bool Recover(string directory, string parent) {
             try {
                 var root = Path.GetFullPath(directory);
-                if (!String.Equals(Path.GetDirectoryName(root), Path.GetTempPath().TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ||
+                if (!String.Equals(Path.GetDirectoryName(root), parent.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ||
                         !Regex.IsMatch(Path.GetFileName(root), @"\A" + Regex.Escape(SessionDirectory.Prefix) + @"[a-f0-9]{32}\z") ||
                         !Directory.Exists(root) || !Plain(root) || !File.Exists(Path.Combine(root, Marker))) {
                     return false;

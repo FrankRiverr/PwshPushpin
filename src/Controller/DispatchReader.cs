@@ -8,12 +8,14 @@ namespace PwshPushpin.Runtime {
         private int cacheLimit;
         private byte[] cached;
 
-        internal DispatchReader() {
-            catalog = new LauncherCatalog(ReadTemplate);
+        internal DispatchReader(ControllerPolicy policy) {
+            catalog = new LauncherCatalog(name => ReadTemplate(name, policy));
         }
 
-        private string ReadTemplate(string name) {
-            using var file = File.OpenRead(Path.Combine(AppContext.BaseDirectory, name));
+        private string ReadTemplate(string name, ControllerPolicy policy) {
+            string path = Path.Combine(AppContext.BaseDirectory, name);
+            policy.CheckFile(path);
+            using var file = File.OpenRead(path);
             if (file.Length < TaskLimits.MinimumImageBytes || file.Length > TaskContainer.Limit) {
                 throw new InvalidDataException("Unexpected launcher length.");
             }

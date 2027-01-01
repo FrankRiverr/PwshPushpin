@@ -42,13 +42,25 @@ namespace PwshPushpin.Runtime {
             var security = new DirectorySecurity();
             security.SetAccessRuleProtection(true, false);
             using (var identity = WindowsIdentity.GetCurrent()) {
-                security.AddAccessRule(new FileSystemAccessRule(identity.User, FileSystemRights.FullControl,
-                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                    PropagationFlags.None, AccessControlType.Allow));
+                var owner = identity.User;
+#if DESKTOP_CONTROLLER
+                if (DesktopIdentity.Current.Elevated) {
+                    owner = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                    security.SetOwner(owner);
+                    Grant(security, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
+                }
+#endif
+                Grant(security, owner);
             }
 
             WindowsConsole.CreateDirectory(root, security.GetSecurityDescriptorBinaryForm());
             return root;
+        }
+
+        private static void Grant(DirectorySecurity security, SecurityIdentifier account) {
+            security.AddAccessRule(new FileSystemAccessRule(account, FileSystemRights.FullControl,
+                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Allow));
         }
 
         internal void Prepare(LaunchPlan plan) {

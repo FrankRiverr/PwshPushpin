@@ -13,8 +13,9 @@ namespace PwshPushpin.Runtime {
                 var scheduling = new PreparationQueue();
                 DispatchReader reader = null;
                 foreach (var spec in options.Pools) {
-                    var dispatcher = spec.Terminal ? null : (reader ??= new DispatchReader());
-                    pools.Add(new DesktopPool(spec, scheduling, dispatcher));
+                    var dispatcher = spec.Terminal ? null : (reader ??= new DispatchReader(options.Policy));
+                    var profile = new WorkerProfile(spec, dispatcher, options.Policy.WorkerRoot);
+                    pools.Add(new DesktopPool(profile, scheduling));
                 }
             } catch {
                 Dispose();

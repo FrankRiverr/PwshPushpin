@@ -7,6 +7,7 @@ namespace PwshPushpin.Runtime {
     internal sealed class WorkerProfile {
         private readonly StartupEnvironment startup;
         internal PoolSpec Spec { get; }
+        internal string WorkerRoot { get; }
         internal string Caller => Spec.CorePath;
         internal string Group => Spec.Group;
         internal readonly DispatchReader Reader;
@@ -16,8 +17,9 @@ namespace PwshPushpin.Runtime {
         internal readonly string InitialModulePath;
         private readonly Dictionary<string, string> editorSeed;
 
-        internal WorkerProfile(PoolSpec spec, DispatchReader dispatch) {
+        internal WorkerProfile(PoolSpec spec, DispatchReader dispatch, string workerRoot) {
             Spec = spec;
+            WorkerRoot = workerRoot;
             Reader = dispatch;
             Engine = spec.Engine switch {
                 "pwsh" => Caller,
