@@ -5,12 +5,17 @@ param(
     [Parameter(Mandatory)][string]$Msi,
     [string]$ReferenceModule,
     [string[]]$Suites,
-    [switch]$WithExplorer
+    [switch]$WithExplorer,
+    [string]$CompactModule
 )
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\GuestCommon.ps1"
 Confirm-GuestEnvironment $ExpectedComputer $false
+if ($CompactModule -and !$ReferenceModule) {
+    throw 'Decorator refresh requires both -ReferenceModule and -CompactModule.'
+}
+
 $repo = Split-Path -Parent $PSScriptRoot
 $moduleRoot = Join-Path $env:ProgramFiles 'PowerShell\Modules\PwshPushpin'
 Confirm-CleanGuest $moduleRoot
@@ -29,6 +34,10 @@ if (!$Suites) {
     )
     if ($ReferenceModule) {
         $Suites += 'LauncherCatalog', 'PrewarmLegacy', 'DesktopCompression', 'DesktopRunnerFiles', 'DesktopStorage'
+    }
+
+    if ($CompactModule) {
+        $Suites += 'DecoratorRefresh'
     }
 
     if ($WithExplorer) {
@@ -80,6 +89,10 @@ foreach ($suite in $Suites) {
     $options = @('-ModuleDirectory', $tested.Directory, '-ExpectedDigest', $tested.Digest, '-Suite', $suite)
     if ($ReferenceModule) {
         $options += @('-ReferenceModule', $ReferenceModule)
+    }
+
+    if ($suite -eq 'DecoratorRefresh' -and $CompactModule) {
+        $options += @('-CompactModule', $CompactModule)
     }
 
     if ($suite -in 'DesktopTiming', 'DesktopVariant') {

@@ -203,6 +203,10 @@ function Test-ClientPool {
         Assert-Guest ($owner.MainModule.FileName -eq $ctl) 'The manager belongs to another installation.'
         foreach ($case in $cases) {
             Test-SavedRun $case '' -Pool
+            if ($Phase -eq 'VerifyCompact') {
+                Test-SavedRun $case '-previous' -Pool
+            }
+
             Test-SavedRun $case '-warm' -Pool -Hit
             if ($Legacy) {
                 Test-SavedRun $case '-plain' -Pool
@@ -247,7 +251,11 @@ if ($Phase -eq 'WithoutModule') {
 } else {
     if ($Phase -eq 'RecordCompact') {
         $layout = Import-PowerShellDataFile -LiteralPath "$repo\src\Build\LauncherLayout.psd1"
-        $expected = [version]$layout.Release.Version
+        $expected = (Get-Module -ListAvailable PwshPushpin | Sort-Object Version -Descending | Select-Object -First 1).Version
+        Assert-Guest ($expected -and $expected.ToString() -in $layout.Release.CompatibleModules) 'Use a published Compact module.'
+        $launcher = Join-Path $base "$expected\Private\Launcher"
+        Assert-Guest ((Get-FileHash -LiteralPath "$launcher\Templates.json").Hash -ceq $layout.Release.Catalog -and
+            (Get-FileHash -LiteralPath "$launcher\Pushpin.Controller.exe").Hash -ceq $layout.Release.Controller) 'Unexpected Compact release.'
     } else {
         $manifest = if ($Phase -in 'Migrate', 'VerifyCompact') { 'PwshPushpin' } else { 'reference' }
         $release = Import-PowerShellDataFile -LiteralPath "$repo\$manifest\PwshPushpin.psd1"
@@ -311,6 +319,13 @@ switch ($Phase) {
                 (Get-FileHash -LiteralPath "$path-warm.exe").Hash -ceq $case.PrewarmHash) "Changed task $path."
 
             if ($Phase -eq 'VerifyCompact') {
+                Assert-Guest ($info.DecoratorCatalog -eq 'Published') 'Expected the previous prewarm layer.'
+                $null = Set-Starter "$path-warm.exe" -UpdateDecorator -InPlace -BackupFile "$path-previous.exe"
+                $updated = Get-Starter "$path-warm.exe"
+                Assert-Guest ($updated.DecoratorCatalog -eq 'Current' -and $updated.TaskId -ceq $info.TaskId -and
+                    $updated.Group -ceq $info.Group -and $updated.BaseDigest -ceq $info.BaseDigest -and
+                    (Get-FileHash -LiteralPath "$path-previous.exe").Hash -ceq $case.PrewarmHash) 'Unexpected layer refresh.'
+
                 $restored = Set-Starter "$path-warm.exe" -Prewarm:$false -OutputFile "$path-restored.exe"
                 Assert-Guest ((Get-FileHash -LiteralPath $restored.FullName).Hash -ceq $case.Hash) 'The original base changed.'
             }

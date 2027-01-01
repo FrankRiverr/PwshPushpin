@@ -5,7 +5,7 @@ param(
         'Help', 'Smoke', 'Batch', 'Bindings', 'Plans', 'Editor', 'Completion', 'Revision',
         'Trials', 'TrialDebug', 'Listing', 'Debug', 'DesktopDebug', 'Terminal',
         'Console', 'Scripts', 'Interruption', 'Snapshots', 'Full', 'Isolation', 'CurrentUser',
-        'LauncherCatalog', 'Decorator', 'Prewarm', 'PrewarmTerminal', 'PrewarmLegacy', 'PrewarmPayload', 'PrewarmAttach', 'PrewarmLevels',
+        'LauncherCatalog', 'Decorator', 'DecoratorRefresh', 'Prewarm', 'PrewarmTerminal', 'PrewarmLegacy', 'PrewarmPayload', 'PrewarmAttach', 'PrewarmLevels',
         'DesktopSmoke', 'DesktopWindows', 'DesktopExplorer', 'DesktopFault', 'DesktopRace', 'DesktopTiming',
         'DesktopStorage', 'DesktopVariant', 'DesktopEncoding', 'DesktopCompression', 'DesktopRunnerFiles', 'DesktopState', 'DesktopStreams', 'DesktopWatch', 'DesktopOwner', 'DesktopParity', 'DesktopRecovery',
         'DesktopUnified', 'DesktopInteractive', 'DesktopCensus', 'DesktopProtection', 'DesktopSurface', 'DesktopBurst',
@@ -15,7 +15,8 @@ param(
     [string]$ModuleDirectory,
     [string]$ExpectedDigest,
     [string]$PythonPrefix,
-    [string]$ReferenceModule
+    [string]$ReferenceModule,
+    [string]$CompactModule
 )
 
 $ErrorActionPreference = 'Stop'
@@ -74,12 +75,21 @@ if ($PythonPrefix) {
     $start.ArgumentList.Add((Get-Item -LiteralPath $PythonPrefix).FullName)
 }
 
-if ($Suite -in 'PrewarmLegacy', 'DesktopCompression', 'DesktopRunnerFiles', 'DesktopStorage', 'LauncherCatalog') {
+if ($Suite -in 'PrewarmLegacy', 'DesktopCompression', 'DesktopRunnerFiles', 'DesktopStorage', 'LauncherCatalog', 'DecoratorRefresh') {
     if (!$ReferenceModule -or ![IO.File]::Exists("$ReferenceModule\PwshPushpin.psd1")) {
         throw 'Provide the original built module with -ReferenceModule.'
     }
 
     Copy-Item -LiteralPath $ReferenceModule -Destination "$root\reference" -Recurse
+}
+
+if ($Suite -eq 'DecoratorRefresh') {
+    if (!$CompactModule) {
+        throw 'Specify the published Compact build with -CompactModule.'
+    }
+
+    Copy-Item -LiteralPath $CompactModule -Destination "$root\compact" -Recurse
+    & "$PSScriptRoot\Test-CompactReference.ps1" -ModuleDirectory "$root\compact"
 }
 
 if ($Suite -eq 'DesktopDebug') {

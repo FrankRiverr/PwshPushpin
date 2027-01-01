@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$Msi,
     [Parameter(Mandatory)][string]$PreviousMsi,
     [Parameter(Mandatory)][string]$ReferenceModule,
-    [string]$MigrationMsi
+    [string]$MigrationMsi,
+    [string]$CompactModule
 )
 
 $ErrorActionPreference = 'Stop'
@@ -75,6 +76,11 @@ foreach ($file in $trusted.Keys) {
 
 Copy-ReviewModule "$repo\PwshPushpin" 'PwshPushpin'
 Copy-ReviewModule $ReferenceModule 'reference'
+if ($CompactModule) {
+    Copy-ReviewModule $CompactModule 'compact'
+    & "$PSScriptRoot\Test-CompactReference.ps1" -ModuleDirectory "$kit\compact"
+}
+
 foreach ($path in 'LICENSE', 'README.md', 'RELEASE.md', 'Test-Release.ps1', 'src\Controller\TerminalEnvironment.cs',
     'src\Pushpin.Launcher.manifest', 'src\Build\Get-LauncherLayout.ps1', 'src\Build\LauncherLayout.psd1') {
     Copy-ReviewFile "$repo\$path" $path
