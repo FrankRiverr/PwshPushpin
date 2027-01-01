@@ -194,11 +194,15 @@ namespace PwshPushpin.Runtime {
 
         private static Package OpenFile(string path, ReadPurpose purpose) {
             using (var file = File.OpenRead(path)) {
-                var input = new TaskInput(file);
-                var package = ParseCore(input, purpose, new byte[input.Length]);
-                package.SourceFile = file.Name;
-                return package;
+                return ReadFile(file, purpose);
             }
+        }
+
+        private static Package ReadFile(FileStream file, ReadPurpose purpose) {
+            var input = new TaskInput(file);
+            var package = ParseCore(input, purpose, new byte[input.Length]);
+            package.SourceFile = file.Name;
+            return package;
         }
 
         public static Package Parse(byte[] file) {

@@ -89,95 +89,46 @@ function Confirm-PushpinPackage {
     $Package
 }
 
-function Get-PushpinPrewarmRestriction {
-    param($Data, [string]$Mode, [bool]$Keep)
-
-    if ($Data.Administrator) {
-        return 'Administrator tasks require ordinary startup.'
-    }
-
-    if ($Data.LoadProfile) {
-        return 'Profile loading requires ordinary startup.'
-    }
-
-    if ($Keep) {
-        return 'A retained shell requires ordinary startup.'
-    }
-
-    if ($Mode -notin 'Auto', 'Hidden') {
-        return "Window mode $Mode requires ordinary startup."
-    }
-
-    if ($Data.OutputMode -eq 'Object') {
-        return 'Redirected Object output requires ordinary startup.'
-    }
-}
-
 function Resolve-PushpinLauncher {
     param($Source, $Options)
 
-    $reference = $image = $null
-    $digest = $Source.RuntimeId
+    $factory = [PwshPushpin.Runtime.LauncherEdit]
+    if ($Options['UpdateDecorator']) {
+        return $factory::Refresh($Source)
+    }
+
     $administrator = $Source.Data.Administrator
     $group = Resolve-PushpinGroup $Options $Source.Group $administrator
-
     if ($Options.ContainsKey('RuntimeFrom')) {
         $path = $Options['RuntimeFrom']
         if ([IO.Path]::GetExtension($path) -eq '.exe') {
             $reference = Read-PushpinPackage (Resolve-PushpinPath $path)
-            if ($reference.Data.Administrator -ne $administrator) {
-                throw 'The reference and input must have the same elevation policy.'
-            }
-
-            $digest = $reference.RuntimeId
-        } else {
-            $image = Get-PushpinTemplate $administrator $path
-            $digest = [PwshPushpin.Runtime.Package]::Digest($image)
+            return $factory::FromReference($Source, $reference, $group)
         }
-    } elseif ($Options['UpdateRuntime']) {
-        $image = Get-PushpinTemplate $administrator
-        $digest = [PwshPushpin.Runtime.Package]::Digest($image)
+
+        return $factory::FromTemplate($Source, (Get-PushpinTemplate $administrator $path), $group)
     }
 
-    if ($digest -cne $Source.RuntimeId) {
-        [PwshPushpin.Runtime.LauncherLibrary]::Current.RequireCurrent($digest, $administrator)
+    if ($Options['UpdateRuntime']) {
+        return $factory::FromTemplate($Source, (Get-PushpinTemplate $administrator), $group)
     }
 
-    [pscustomobject]@{
-        Image = $image
-        Reference = $reference
-        Group = $group
-        ChangesRuntime = $digest -cne $Source.RuntimeId
-    }
-}
-
-function Set-PushpinLayer {
-    param($Package, [string]$Group)
-
-    if (!$Group) {
-        return $Package.Undecorate()
-    }
-
-    if (!$Package.Prewarm) {
-        $library = [PwshPushpin.Runtime.LauncherLibrary]::Current
-        $layer = $library.ReadLayer("$script:PushpinRoot\Private\Launcher", $Package.RuntimeId)
-        return $Package.Decorate($layer, $Group)
-    }
-
-    if ($Group -cne $Package.Group) {
-        return $Package.ChangeGroup($Group)
-    }
-
-    $Package
+    $factory::Policy($Source, $group)
 }
 
 function Resolve-PushpinEditPaths {
     param($Options)
 
     $hasReference = $Options.ContainsKey('RuntimeFrom')
-    if (!$Options.ContainsKey('WindowMode') -and !$Options.ContainsKey('KeepOpen') -and
-        !$Options['CreateWindow'] -and !$Options['UpdateRuntime'] -and !$Options.ContainsKey('Prewarm') -and
-        !$Options.ContainsKey('Group') -and !$hasReference) {
+    $changes = $Options.ContainsKey('WindowMode') -or $Options.ContainsKey('KeepOpen') -or
+        $Options['CreateWindow'] -or $Options['UpdateRuntime'] -or $Options.ContainsKey('Prewarm') -or
+        $Options.ContainsKey('Group') -or $hasReference
+
+    if ($Options['UpdateDecorator'] -and $changes) {
+        throw 'Use -UpdateDecorator without changing the base, window policy or group.'
+    }
+
+    if (!$Options['UpdateDecorator'] -and !$changes) {
         throw 'Select a window policy, prewarm setting or runtime update.'
     }
 
@@ -207,7 +158,9 @@ function Get-PushpinEditAction {
     param($Selection, $Backup)
 
     $description = if ($Selection.Group) { "prewarm group $($Selection.Group)" } else { 'standalone' }
-    $action = if ($Selection.ChangesRuntime) {
+    $action = if ($Selection.Kind -eq 'RefreshDecorator') {
+        "Refresh the $description layer (same task ID and base)"
+    } elseif ($Selection.Kind -eq 'ReplaceRuntime') {
         "Switch to $description launcher (new task ID)"
     } else {
         "Save $description launch policy (same task ID)"
@@ -218,21 +171,6 @@ function Get-PushpinEditAction {
     }
 
     $action
-}
-
-function New-PushpinEditedPackage {
-    param($Edit, $Selection, $Policy)
-
-    $package = $Edit.Source
-    if ($Selection.ChangesRuntime) {
-        if ($Selection.Reference) {
-            $package = $Edit.WithLauncher($Selection.Reference, $Policy.Mode, $Policy.Keep)
-        } else {
-            $package = [PwshPushpin.Runtime.Package]::Create($Selection.Image, $package.Data, $Policy.Mode, $Policy.Keep)
-        }
-    }
-
-    Set-PushpinLayer $package $Selection.Group
 }
 
 function Write-PushpinPackage {

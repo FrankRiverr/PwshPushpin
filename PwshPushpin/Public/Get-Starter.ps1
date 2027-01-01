@@ -31,7 +31,7 @@
     VariableCompression indicates whether the saved variable data uses Deflate.
     RuntimeId and RuntimeCatalog identify the standalone launcher.
     BaseDigest is the SHA-256 of the entire standalone EXE.
-    DecoratorId identifies the optional prewarm layer.
+    DecoratorId identifies the optional prewarm layer. DecoratorCatalog indicates whether it belongs to this build.
     PrewarmRestriction describes static
     limits independent of the saved switch or live manager status.
     #>
@@ -91,6 +91,7 @@
                 BaseDigest         = $package.BaseDigest
                 DecoratorId        = $package.DecoratorId
                 DecoratorTemplate  = $runtime.Decorator
+                DecoratorCatalog   = $runtime.DecoratorCatalog
                 LauncherTemplate   = $runtime.Name
                 RuntimeCatalog     = $runtime.Catalog
                 Engine             = $package.Data.Engine
@@ -116,7 +117,11 @@
 
                 Prewarm            = $package.Prewarm
                 Group              = $package.Group
-                PrewarmRestriction = Get-PushpinPrewarmRestriction $package.Data $package.WindowMode $package.KeepOpen
+                PrewarmRestriction = if ($runtime.DecoratorCatalog -eq 'Published') {
+                    'The EXE pins an earlier controller. Use Set-Starter -UpdateDecorator to refresh the layer.'
+                } else {
+                    $package.PrewarmRestriction($package.WindowMode, $package.KeepOpen)
+                }
                 KeepOpen           = $package.KeepOpen
                 RunAsAdministrator = $package.Data.Administrator
                 LoadProfile        = $package.Data.LoadProfile

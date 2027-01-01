@@ -8,6 +8,10 @@ namespace PwshPushpin.Runtime {
             get { return image; }
         }
 
+        internal static Package Inspect(FileStream file) {
+            return ReadFile(file, ReadPurpose.Inspect);
+        }
+
         private Package WithLayer(TaskDecoration value) {
             var changed = (Package)MemberwiseClone();
             changed.decoration = value;
@@ -22,6 +26,22 @@ namespace PwshPushpin.Runtime {
             var layer = TaskDecoration.Create(launcher, group);
             LauncherLibrary.Current.Identify(RuntimeId, Data.Administrator, layer.Id);
             return WithLayer(layer);
+        }
+
+        public string PrewarmRestriction(string mode, bool keep) {
+            return DesktopRequest.Restriction(Data, mode, keep, Data.OutputMode == "Object");
+        }
+
+        public Package WithPrewarmGroup(string directory, string group) {
+            if (String.IsNullOrEmpty(group)) {
+                return Undecorate();
+            }
+
+            if (Prewarm) {
+                return Group == group ? this : ChangeGroup(group);
+            }
+
+            return Decorate(LauncherLibrary.Current.ReadLayer(directory, RuntimeId), group);
         }
 
         public Package ChangeGroup(string group) {
@@ -50,7 +70,7 @@ namespace PwshPushpin.Runtime {
             }
 
             using (var file = File.OpenRead(path)) {
-                Source = Package.Open(path);
+                Source = Package.Inspect(file);
                 if (replace) {
                     originalDigest = FileDigest(file);
                 }
@@ -64,16 +84,7 @@ namespace PwshPushpin.Runtime {
         }
 
         public Package WithLauncher(Package reference, string mode, bool keep) {
-            if (reference == null || reference.LauncherImage == null ||
-                    Source.Data.Administrator != reference.Data.Administrator) {
-                throw new InvalidDataException("Incompatible launcher reference.");
-            }
-
-            if (Source.RuntimeId == reference.RuntimeId) {
-                return Source;
-            }
-
-            return Package.Create(reference.LauncherImage, Source.Data, mode, keep);
+            return LauncherEdit.FromReference(Source, reference, null).SelectBase(mode, keep);
         }
 
         public void VerifyContent(Package saved) {

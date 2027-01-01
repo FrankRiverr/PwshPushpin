@@ -28,6 +28,10 @@
     Keep a separate console open for debugging. Select
     NewConsole or NewWindow. If needed, -KeepOpen alone
     switches to NewConsole. Use -KeepOpen:$false to disable.
+    .PARAMETER UpdateDecorator
+    Refresh only the prewarm layer on a wrapped EXE. Keep the
+    exact standalone file, task ID and group. Use this switch
+    on its own with -OutputFile or -InPlace.
     .PARAMETER UpdateRuntime
     Use this module's standalone base. A different base gives
     the task a new ID. The script and snapshot are preserved.
@@ -62,6 +66,8 @@
     Set-Starter .\demo.exe -InPlace -Prewarm -BackupFile .\original.exe
     .EXAMPLE
     Set-Starter .\warm.exe -Prewarm:$false -OutputFile .\restored.exe
+    .EXAMPLE
+    Set-Starter .\warm.exe -UpdateDecorator -OutputFile .\updated.exe
     .NOTES
     Specify at least one change. This command returns a FileInfo.
     Use New-Starter to change the script or capture a new environment.
@@ -78,7 +84,7 @@
         [ValidateNotNullOrEmpty()][string]$RuntimeFrom,
         [ValidateSet('Auto', 'Current', 'Hidden', 'NewConsole', 'NewWindow')][string]$WindowMode,
         [switch]$Prewarm, [ValidateNotNullOrEmpty()][string]$Group,
-        [switch]$CreateWindow, [switch]$KeepOpen, [switch]$UpdateRuntime,
+        [switch]$CreateWindow, [switch]$KeepOpen, [switch]$UpdateRuntime, [switch]$UpdateDecorator,
         [Parameter(Mandatory, ParameterSetName = 'Help')][switch]$Help
     )
 
@@ -95,7 +101,7 @@
     $selection = Resolve-PushpinLauncher $source $PSBoundParameters
 
     if ($selection.Group) {
-        $restriction = Get-PushpinPrewarmRestriction $source.Data $policy.Mode $policy.Keep
+        $restriction = $source.PrewarmRestriction($policy.Mode, $policy.Keep)
         if ($restriction) {
             Write-Warning $restriction
         }
@@ -106,7 +112,7 @@
         return
     }
 
-    $package = New-PushpinEditedPackage $edit $selection $policy
+    $package = $selection.Apply("$script:PushpinRoot\Private\Launcher", $policy.Mode, $policy.Keep)
     if ($InPlace -and $edit.Unchanged($package, $policy.Mode, $policy.Keep)) {
         $edit.Commit($null, $paths.Backup)
         return [IO.FileInfo]::new($paths.Output)

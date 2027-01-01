@@ -57,5 +57,5 @@
 
     $template = Get-PushpinTemplate $task.Administrator
     $base = [PwshPushpin.Runtime.Package]::Create($template, $task, $Context.Policy.Mode, $Context.Policy.Keep)
-    Set-PushpinLayer $base $Context.Group
+    $base.WithPrewarmGroup("$script:PushpinRoot\Private\Launcher", $Context.Group)
 }

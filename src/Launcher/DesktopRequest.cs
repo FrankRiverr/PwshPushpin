@@ -43,8 +43,27 @@ namespace PwshPushpin.Runtime {
         internal bool ForwardInput { get { return Input == ConsoleTarget.Pipe && !PrivateConsole; } }
 
         internal static bool Eligible(LaunchPlan plan) {
-            return !plan.Objects && !plan.KeepOpen && !plan.Package.Data.LoadProfile &&
-                !plan.Package.Data.Administrator && (plan.Mode == "Auto" || plan.Mode == "Hidden");
+            return Restriction(plan.Package.Data, plan.Mode, plan.KeepOpen, plan.Objects) == null;
+        }
+
+        internal static string Restriction(TaskData data, string mode, bool keep, bool objectOutput) {
+            if (data.Administrator) {
+                return "Administrator tasks require ordinary startup.";
+            }
+
+            if (data.LoadProfile) {
+                return "Profile loading requires ordinary startup.";
+            }
+
+            if (keep) {
+                return "A retained shell requires ordinary startup.";
+            }
+
+            if (mode != "Auto" && mode != "Hidden") {
+                return "Window mode " + mode + " requires ordinary startup.";
+            }
+
+            return objectOutput ? "Redirected Object output requires ordinary startup." : null;
         }
 
         private static bool LocalPackage(string path) {
