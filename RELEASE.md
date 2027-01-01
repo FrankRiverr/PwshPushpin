@@ -35,16 +35,23 @@ The build produces only Compact task launchers. Native AOT is used for the share
 pwsh -NoProfile -File .\tests\Run.ps1 -Suite CurrentUser
 ```
 
-### Retain the released launcher set for a servicing build
-
-A prewarmed task pins the exact controller binary. A new controller build changes its identity and existing EXEs fall back to ordinary startup. For the 1.1.1 release, keep the 1.1.0 controller, runtime DLL, catalog and eight launchers together. The EXEs and runtime DLL embed the same scripts and local engine. Build the editor as above. Use this invocation of `Build.ps1` in place of the full build, with a trusted 1.1.0 module directory from the release build or the extracted 1.1.0 MSI.
+Run the controller policy checks after the build generates the template catalog. These checks use synthetic desktop identities and do not start a controller. The guest tests below cover real Windows access tokens and installed launchers.
 
 ```powershell
-pwsh -NoProfile -File .\Build.ps1 -LauncherModule ..\PwshPushpin-1.1.0\PwshPushpin
-.\tests\Test-PrewarmImages.ps1
+dotnet build .\tests\ControllerRules.csproj --source $cache --artifacts-path .\lab\sdk\rules -c Release
+dotnet .\lab\sdk\rules\bin\ControllerRules\release_win-x64\ControllerRules.dll
 ```
 
-The build checks the controller, runtime DLL and template catalog against the release hashes in [LauncherLayout.psd1](src/Build/LauncherLayout.psd1), then verifies every template against that catalog. It rebuilds the setup adapter. Use this path only for updates that leave the task runtime unchanged. No previous installation is required on the target PC. For independent builds, omit `-LauncherModule` and keep the matching build for your tasks.
+### Build a matching launcher set
+
+Build the controller, runtime DLL and eight templates together for 1.1.2. The new controller uses a separate desktop protocol. The `-LauncherModule` servicing path rejects older binaries for this version. [LauncherLayout.psd1](src/Build/LauncherLayout.psd1) records prior template identities and the compatible servicing versions. An existing client stays pinned to its own controller until its prewarm layer is refreshed.
+
+```powershell
+.\tests\Test-PrewarmImages.ps1
+.\tests\Run.ps1 -Suite DecoratorRefresh -ReferenceModule $originalModule -CompactModule $previousModule
+```
+
+Use the published 1.0.0 module as `$originalModule` and a published 1.1.0 or 1.1.1 module as `$previousModule`. Review the package hashes before running either build.
 
 Review the [runtime identity](#task-format-and-runtime-identity) before releasing new templates.
 
@@ -78,7 +85,7 @@ The builder stages the module in a fresh directory and records a digest of its s
 Keep the checksum beside the MSI. Use a machine with Windows console support for the pseudoterminal tests.
 
 ```powershell
-$msi = '.\dist\windows\PwshPushpin-1.1.1-win-x64.msi'
+$msi = '.\dist\windows\PwshPushpin-1.1.2-win-x64.msi'
 pwsh -NoProfile -File .\Test-Release.ps1 -Msi $msi
 ```
 
@@ -117,7 +124,7 @@ The standalone task uses format 3 and policy 2. An optional `PwshPushpin.Prewarm
 
 Each Windows platform has a user base, an administrator base, a shared prewarm layer for current user tasks and a compatibility layer for published user tasks. Only the compatibility layer contains the original resource reader. The editor and manager can read both storage formats. Run `tests\Test-PrewarmImages.ps1` to verify the template set, embedded resources, platform, elevation and identities.
 
-`src/Get-RunnerCatalog.ps1` reads the managed resources of both Compact user templates at build time. It checks each resource against the named build input. A matching shared layer reads these bounded ranges from an authenticated base. The compatibility layer carries its own runners for published 1.0.0 bases. Both Compact paths reuse the plaintext batch script embedded in the direct runner. The compiler input includes the unique byte range of the entire UTF-8 body, checked by the build. When batch mode needs its own file, the runner restores the original UTF-8 preamble and emits that body. The `DesktopRunnerFiles` suite compares both emitted scripts with independent module resources.
+`src/Get-RunnerCatalog.ps1` reads the managed resources of both Compact user templates at build time. It checks each resource against the named build input. A matching shared layer reads these bounded ranges from an authenticated base. The compatibility layer carries its own runners for published 1.0.0, 1.1.0 and 1.1.1 bases. Both Compact paths reuse the plaintext batch script embedded in the direct runner. The compiler input includes the unique byte range of the entire UTF-8 body, checked by the build. When batch mode needs its own file, the runner restores the original UTF-8 preamble and emits that body. The `DesktopRunnerFiles` suite compares both emitted scripts with independent module resources.
 
 The writer can store a Deflate block in `PwshPushpin.Session/3` before applying the usual account protection. This changes only the variable field. The source, launch plan and outer format are unchanged. Only a matching current base can receive the new record. Small or poorly compressible snapshots retain the original `Session/2` representation. Existing published tasks preserve their original session data when the policy or layer changes. New tasks and explicit upgrades always use the current Compact base. The size check covers the expanded session as well as the on-disk container.
 
@@ -137,7 +144,9 @@ Repair retries the same registration. On removal, including replacement during a
 
 Use `tests\Stage-Guest.ps1 -Msi $msi -PreviousMsi $previous -ReferenceModule $reference` on the build host. Supply the published 1.0.0 MSI and module. Keep each checksum beside its installer. Pass the 1.1.0 MSI with `-MigrationMsi` to test registration migration.
 
-The machine suite uses the Windows Installer transaction API to exercise rollback after real file changes. Check the x64 NGen registration after install, repair, rollback and removal. The uninstall audit compares product roots again after restarting. For the servicing comparison, install the 1.1.0 MSI and run `.\tests\GuestConversion.ps1 -ExpectedComputer $name -Phase RecordCompact` on the standard desktop. Upgrade to the 1.1.1 MSI without enabling logon startup. Use a fresh `pwsh -NoProfile` under the same user to run the same command with `-Phase VerifyCompact`. Uninstall the new MSI. Check `lab\servicing\conversion.csv` for paired Light/Result completion times, reserved workers and exit codes. The two phases verify the same files across the upgrade, including exact recovery of the original bases. Record whether the machine already had native images for shared dependencies.
+For the decorator refresh suite, also pass a clean 1.1.0 or 1.1.1 module directory to `Stage-Guest.ps1` with `-CompactModule`. Staging checks the published controller, runtime, catalog and every template against the recorded release. In the guest, add `-CompactModule .\compact` to the `GuestRuntime.ps1` command below. Both generations of saved tasks are exercised with both engines.
+
+The machine suite uses the Windows Installer transaction API to exercise rollback after real file changes. Check the x64 NGen registration after install, repair, rollback and removal. The uninstall audit compares product roots again after restarting. For the servicing comparison, install the published 1.1.0 or 1.1.1 MSI and run `.\tests\GuestConversion.ps1 -ExpectedComputer $name -Phase RecordCompact` on the standard desktop. Upgrade to the 1.1.2 MSI without enabling logon startup. Use a fresh `pwsh -NoProfile` under the same user to run the same command with `-Phase VerifyCompact`. Uninstall the new MSI. Check `lab\servicing\conversion.csv` for paired Light/Result completion times, reserved workers and exit codes. The second phase checks the old client's fallback, refreshes each outer launcher and verifies byte-for-byte base recovery, worker identities and task IDs. Record whether the machine already had native images for shared dependencies.
 
 Reserve a clean x64 Hyper-V guest with PowerShell 7 and Windows PowerShell available. On a new guest, allow first-boot time synchronization to settle before installing prerequisites. Record the guest clock and engine file hashes so that an unexpected change during installation or rollback is visible. Transfer only the staged directory. Compare the verifier script with the host copy and run `.\tests\Test-GuestFixture.ps1 -ManifestSHA256 $hash` before creating any test files there. Use the manifest digest recorded on the build host.
 
@@ -164,6 +173,24 @@ For an uninstall audit, start with a fresh guest and allow first sign-in setup t
 For a real sign-in check, install the machine package with its default settings. In the test user's desktop run `.\tests\GuestSignIn.ps1 -ExpectedComputer $name -Phase Prepare`. Restart the guest, sign back in as that user and run the same script with `-Phase Verify`. While the standard user remains signed in, run `.\tests\GuestElevation.ps1 -ExpectedComputer $name` from the separate guest administrator account. It checks that the existing elevated caller retains its token and cannot operate the standard manager. Uninstall the machine package while the controller is active, then run `-Phase AfterRemoval` as the original user. Use a disposable account and keep the same staged directory across the restart. The final phase executes both saved tasks again. Use a fresh fixture directory when repeating this sequence.
 
 Review `lab\machine-*`, `lab\runtime-*` and `lab\run-*` for logs. The timing suite alternates a standard EXE, a prewarm EXE without a controller and a confirmed handoff. Exclude round zero. Report task entry and process completion separately. Never distribute test working directories.
+
+### Test split-token desktops
+
+Use a disposable guest with UAC enabled. Sign in with one local administrator account. Create an empty local directory for the fixtures. Run `.\tests\GuestScopes.ps1 -ExpectedComputer $name -Root $state -Phase <phase>` in a fresh `pwsh -NoProfile` process for each phase. Both Windows PowerShell and PowerShell 7 must permit local scripts. Use a clean MSI install and no existing Pushpin configuration.
+
+| Phase | Prompt | Check |
+| --- | --- | --- |
+| Standard | Standard | Create and run the same two EXEs. |
+| Elevated | Elevated | Read the standard rows, test isolated cold fallback and both elevated engines. |
+| Demand | Elevated | Check opt-in, one execution per call, expiry, reactivation and opt-out. |
+| Boundaries | Elevated | Reject unsafe configuration and compare cold and prewarmed interactive terminals in ConPTY. |
+| CheckStandard | Standard | Verify that the original workers are intact, then stop them. |
+| ElevatedOnly | Elevated | Start only the elevated controller. |
+| StandardMiss | Standard | Verify cold fallback and isolation in the other direction. |
+| Finish | Elevated | Check the untouched workers and leave the opt-in active. |
+| Removed | Standard | After uninstall, verify independent execution on both engines. |
+
+Uninstall the MSI between `Finish` and `Removed`. Check for remaining controllers, standbys, module files, consent markers, login registrations and setup images. The demand phase creates and removes a test configuration below Program Files. Keep the fixtures inside the guest.
 
 ### Round-trip a published launcher
 

@@ -90,7 +90,7 @@ A patch installed at the recorded path takes effect on the next run. If the engi
 
 ## Optional prewarming
 
-The standard EXE has no manager client. Enabling prewarm wraps one complete standalone EXE in a single file. The outer launcher reads the saved task as data and tries the selected group. It can start the engine itself if dispatch is unavailable before commitment. It never extracts or launches the embedded EXE. The Compact layer adds about 53 KiB for a matching base or 134 KiB for a published 1.0.0 base, plus the group metadata. The smaller layer reads five embedded resources from the verified base. The batch host reuses the complete execution script already present in the direct runner. The original base retains its size. To change that base, use `-UpdateRuntime` explicitly and save a new file.
+The standard EXE has no manager client. Enabling prewarm wraps one complete standalone EXE in a single file. The outer launcher reads the saved task as data and tries the selected group. It can start the engine itself if dispatch is unavailable before commitment. It never extracts or launches the embedded EXE. The Compact layer adds about 65 KiB for a matching base or 150 KiB for an earlier published base, plus the group metadata. The smaller layer reads five embedded resources from the verified base. The batch host reuses the complete execution script already present in the direct runner. The original base retains its size. To change that base, use `-UpdateRuntime` explicitly and save a new file.
 
 ```powershell
 $manager = Get-Starter -Manager
@@ -98,7 +98,7 @@ $manager = Get-Starter -Manager
 New-Starter { Get-Date } -Prewarm -OutputFile .\clock.exe
 .\clock.exe
 & $manager status | ConvertFrom-Csv |
-    Select-Object Group, Purpose, Engine, State, ReadyCount, Hits, Miss
+    Select-Object Scope, Group, Purpose, Engine, State, ReadyCount, Hits, Miss
 & $manager stop
 ```
 
@@ -108,6 +108,43 @@ If a pool cannot start, `start` returns exit code 2 and the other pools can stil
 
 `StageUs` measures preparation of the last committed assignment in microseconds. For a saved task, `BindUs` covers delivery to the waiting process, `DecodeUs` covers reading and decoding the snapshot and `RestoreUs` covers environment and working-directory restoration. The decoder reports the protected data transfer, Windows data protection call and data parsing separately as `ReadUs`, `UnprotectUs` and `ParseUs`. These intervals include pipe scheduling time. `Busy` counts offers rejected when no standby was available. `Miss` summarizes the latest pool issue. A failed handoff also records `FailureStep`, `FailureReason`, `FailureStepUs` and `FailureTotalUs`. The two times cover the failed step and the whole assignment up to the failure. These fields omit exception messages, task data and paths. They describe the last dispatch failure even after later successes.
 
+### Standard and elevated desktops
+
+An ordinary prewarm EXE follows the token of the process that launches it. Start the manager in the desired desktop. Each controller owns its own workers and idle timer. A standard controller cannot run an elevated request. If the matching controller has no ready worker, the EXE runs with the caller's existing rights. Pushpin never requests elevation for a prewarm handoff.
+
+```powershell
+$manager = Get-Starter -Manager
+& $manager status | ConvertFrom-Csv | Select-Object Scope, Group, Engine, State, Worker, Hits
+& $manager status --scope current
+```
+
+From an elevated prompt, `status` also queries the linked standard desktop when Windows provides a matching split token. The extra rows are read-only. A standard prompt sees only its own controller. `start`, `stop`, `run` and `terminal` always stay in the caller's scope. Status returns exit code 3 when the requested scope has no visible controller. The new `Scope` field follows the existing CSV columns.
+
+The controller compares the Windows account, desktop session, logon ID, elevation and integrity of each peer. Elevated peers must also match the controller's token privileges. Session zero, AppContainers, low integrity, UIAccess and unsupported tokens use ordinary execution. `-RunAsAdministrator` still requests elevation through the EXE manifest and cannot be combined with `-Prewarm`.
+
+### Start elevated workers on demand
+
+With the MSI installed, run these commands in an already elevated PowerShell window. The option is off by default. Enabling it records consent for this Windows account and this installed controller build. The marker contains a build digest. It contains no command, token or credentials.
+
+```powershell
+$manager = Get-Starter -Manager
+& $manager on-demand enable
+& $manager on-demand status
+.\clock.exe
+& $manager status --scope current | ConvertFrom-Csv
+```
+
+The first eligible request with no matching endpoint starts PowerShell normally and asks the pinned controller to prepare future workers in parallel. Pushpin never queues the first command for replay. Subsequent requests can use a ready slot. `--cold` and `Invoke-Starter -Prewarm:$false` skip activation. An idle elevated controller exits after 600 seconds by default. A positive `idleSeconds` overrides this value. Status polling does not reset the timer.
+
+```powershell
+& $manager on-demand disable
+& $manager stop
+```
+
+Disabling prevents future activation. Stopping drains the current scope without changing consent. An MSI repair, upgrade or uninstall clears the opt-in. The optional logon task continues to run at standard privilege only.
+
+Elevated prewarming requires a protected controller and PowerShell 7 installation under Program Files. The per-user source installation supports standard workers. Elevated task launches still have their ordinary fallback. Run `& $manager config-path` from the elevated desktop to see its separate configuration path. Use a protected local file with `environment` set to `inherit` or omit the setting. Elevated pools reject `--fresh`, user-writable configuration, terminal presets and editor preloading. A plain terminal pool can still attach. Protect every EXE, script and dependency that you choose to run from an administrator session.
+
 ### Choose the launcher
 
 | Operation | Effect |
@@ -115,6 +152,7 @@ If a pool cannot start, `start` returns exit code 2 and the other pools can stil
 | `New-Starter { ... } -OutputFile .\task.exe` | Create a standard EXE. |
 | `New-Starter { ... } -Group builds -OutputFile .\task.exe` | Enable prewarm and use the named group. |
 | `Set-Starter .\task.exe -Prewarm -OutputFile .\warm.exe` | Save a prewarm copy with the original task ID and base bytes. |
+| `Set-Starter .\warm.exe -UpdateDecorator -InPlace` | Refresh only the prewarm client. The base, task ID and group stay intact. |
 | `Set-Starter .\warm.exe -Group 2 -InPlace` | Change only the outer group. The task ID stays the same. |
 | `Set-Starter .\warm.exe -Prewarm:$false -InPlace` | Remove the layer and recover the standalone EXE. |
 | `Invoke-Starter .\task.exe -Prewarm` | Try the manager once and collect a result. |
@@ -124,7 +162,7 @@ If a pool cannot start, `start` returns exit code 2 and the other pools can stil
 
 `Get-Starter .\task.exe` reports the stored `Prewarm` and `Group` fields. The command-line options above belong to the module and manager. Generated EXEs still take no task arguments. Original 1.0.0 EXEs always start normally when called directly. The manager and module also recognize the released 1.0.0 user templates. Rebuilds with different hashes require a matching module for inspection or conversion.
 
-Eligible saved tasks use `Auto` or `Hidden`, a recognized user template, the matching local engine and the same non-elevated Windows sign-in. Current-console requests, independent windows, retained shells, profile loading, direct object streaming and unsupported handle arrangements retain their normal launch paths. `-InSession` stays in the caller. Administrator templates cannot opt into prewarm. A controller in a standard session cannot grant elevation.
+Eligible saved tasks use `Auto` or `Hidden`, a recognized user template, the matching local engine and the same Windows execution scope as the selected manager. Current-console requests, independent windows, retained shells, profile loading, direct object streaming and unsupported handle arrangements retain their normal launch paths. `-InSession` stays in the caller. Administrator templates cannot opt into prewarm. A controller in a standard session cannot grant elevation.
 
 A missing, busy, incompatible or unavailable group falls back to a new process before commitment. The manager sends the saved, still-protected session data to its verified worker over the local assignment pipe. The worker uses the same Windows data protection checks and session decoder as an ordinary process. The script and function files remain available to the normal PowerShell file loader. The worker stages the environment and prepares its console before it receives permission to execute. After the client attempts to send that permission, a lost connection reports uncertain completion. Check the side effects before repeating a command. The launcher never automatically replays a committed operation. Use the worker PID and the change in `Hits` to distinguish a real handoff from fallback.
 
@@ -134,7 +172,7 @@ Run these commands from a current module under the Windows account that created 
 
 ```powershell
 Get-Starter .\task.exe |
-    Select-Object TaskId, RuntimeId, RuntimeCatalog, BaseDigest, DecoratorTemplate, Group, PrewarmRestriction
+    Select-Object TaskId, RuntimeId, RuntimeCatalog, BaseDigest, DecoratorTemplate, DecoratorCatalog, Group, PrewarmRestriction
 
 # One invocation through a running manager. Leave the old EXE intact.
 Invoke-Starter .\task.exe -Prewarm
@@ -164,7 +202,9 @@ Set-Starter .\task.exe -InPlace -Prewarm -BackupFile .\before.exe
 
 The backup is a verified copy of the original bytes and can contain sensitive information. Reapplying the same settings in place leaves the EXE unchanged.
 
-`BaseDigest` is the SHA-256 of the complete standalone file. `RuntimeId` identifies its template. `RuntimeCatalog` indicates which catalog matched. `DecoratorId` identifies the optional outer template. `PrewarmRestriction` describes settings that can prevent a direct handoff. A blank restriction does not guarantee an idle worker. Check the actual process ID and the controller's hit counter. A standard file may still use a worker on an explicit request through `Invoke-Starter` or the manager.
+`BaseDigest` is the SHA-256 of the complete standalone file. `RuntimeId` identifies its template. `RuntimeCatalog` indicates which catalog matched. `DecoratorId` identifies the optional outer template. `DecoratorCatalog` is `Published` for an earlier supported layer. `PrewarmRestriction` describes settings that can prevent a direct handoff. A blank restriction does not guarantee an idle worker. Check the actual process ID and the controller's hit counter. A standard file may still use a worker on an explicit request through `Invoke-Starter` or the manager.
+
+For a 1.1.0 or 1.1.1 prewarm EXE, the original client remains pinned to the earlier controller. Direct execution falls back to normal startup when only the newer controller is running. Use `Set-Starter .\warm.exe -UpdateDecorator -InPlace -BackupFile .\previous.exe` to keep a complete backup and refresh the client. A second refresh of a current layer leaves the file unchanged. Run this operation separately from changes to the group, window policy or base.
 
 ### Start at logon
 
@@ -195,7 +235,7 @@ The logon task runs for the registering user in an interactive session at normal
 }
 ```
 
-IDs are case-insensitive. Use 1–48 ASCII letters, digits, underscores or hyphens, starting with a letter, digit or underscore. Each group has at least one worker. Counts specify the target number of idle workers. The number of active tasks can exceed that target. The controller limits concurrent preparation across groups. Size the configuration for available memory. `idleSeconds` is the inactivity limit for the whole controller, with `0` keeping it available. Set `pwshPath` to the location of a local `pwsh.exe` if the system installation cannot be discovered.
+IDs are case-insensitive. Use 1–48 ASCII letters, digits, underscores or hyphens, starting with a letter, digit or underscore. Each group has at least one worker. Counts specify the target number of idle workers. The number of active tasks can exceed that target. The controller limits concurrent preparation across groups. Size the configuration for available memory. `idleSeconds` is the inactivity limit for the whole controller, with `0` keeping standard pools available and using the default 600 seconds for elevated pools. Set `pwshPath` to the location of a local `pwsh.exe` if the system installation cannot be discovered.
 
 Validate a configuration before starting. Validation parses group settings and checks paths. Profile and module behavior is checked when workers start. Stop a running controller before changing groups. Wait for active tasks to finish before starting another controller.
 
@@ -484,7 +524,7 @@ PwshPushpin recognizes its own task format and trusted launcher templates for th
 
 ## Runtime and file handling
 
-Every new task uses a Compact Windows x64 launcher with the local .NET Framework 4.8 runtime. The optional Native AOT manager is shared across eligible tasks. The module checks the exact launcher and manager builds. The 1.1.1 MSI retains the 1.1.0 controller, runtime DLL and launcher templates as a set. Existing 1.1.0 tasks can still use the manager. The EXE contains the task, host scripts, snapshot, and PwshPushpin's own `Pushpin.LocalEngine.dll`. Each isolated run starts the recorded local PowerShell executable with `-File` and uses that engine's .NET runtime. A direct run restores state in the task session. A full noninteractive report uses a PowerShell SDK runspace in the child process to collect streams.
+Every new task uses a Compact Windows x64 launcher with the local .NET Framework 4.8 runtime. The optional Native AOT manager is shared across eligible tasks. The module checks the exact launcher and manager builds. Released 1.1.0 and 1.1.1 tasks can use the new manager after a prewarm layer refresh. The EXE contains the task, host scripts, snapshot, and PwshPushpin's own `Pushpin.LocalEngine.dll`. Each isolated run starts the recorded local PowerShell executable with `-File` and uses that engine's .NET runtime. A direct run restores state in the task session. A full noninteractive report uses a PowerShell SDK runspace in the child process to collect streams.
 
 `Get-Starter` exposes the following storage and startup details.
 
@@ -514,7 +554,7 @@ Get-Module PwshPushpin | Select-Object Version, Path
 To select the MSI copy, import its manifest in a new `pwsh -NoProfile` window. Use a fresh process when switching builds because runtime assemblies can stay loaded.
 
 ```powershell
-$manifest = Join-Path $env:ProgramFiles 'PowerShell\Modules\PwshPushpin\1.1.1\PwshPushpin.psd1'
+$manifest = Join-Path $env:ProgramFiles 'PowerShell\Modules\PwshPushpin\1.1.2\PwshPushpin.psd1'
 Import-Module -Name $manifest
 Get-Module PwshPushpin | Select-Object Version, Path
 ```
@@ -534,8 +574,8 @@ If the missing path is deep inside `TEMP`, try a shorter writable temporary dire
 
 Confirm the module path, then close sessions using that copy. Saved task EXEs stay in place. Stop the manager and close any attached terminals before removing this copy. Removal waits for active commands and can ask you to retry. User-created configuration files are preserved.
 
-- **Built from source** — In a fresh `pwsh -NoProfile` session at the matching source root, preview removal with `.\installer\Uninstall-CurrentUser.ps1 -WhatIf`. Run it again without `-WhatIf` to remove the matching current-user version. Use `-Version 1.1.1` to select that version explicitly. If the directory contains unexpected files, the uninstaller stops before removing anything.
-- **MSI** — Remove PwshPushpin from **Settings > Apps > Installed apps**. Windows Installer removes the installed files and matching logon tasks. It asks NGen to unregister the setup adapter for that version. Windows manages shared dependencies that other applications still need.
+- **Built from source** — In a fresh `pwsh -NoProfile` session at the matching source root, preview removal with `.\installer\Uninstall-CurrentUser.ps1 -WhatIf`. Run it again without `-WhatIf` to remove the matching current-user version. Use `-Version 1.1.2` to select that version explicitly. If the directory contains unexpected files, the uninstaller stops before removing anything.
+- **MSI** — Remove PwshPushpin from **Settings > Apps > Installed apps**. Windows Installer removes the installed files, matching logon tasks and on-demand markers. It asks NGen to unregister the setup adapter for that version. Windows manages shared dependencies that other applications still need.
 
 A source install records which module directories it created in `.source-directories`. Removal keeps pre-existing folders and removes only verified, empty directories after the last version is gone. An older installation without a record can leave empty directories. Windows keeps its own installation history.
 

@@ -15,7 +15,7 @@ Every new task uses a Compact x64 launcher and the local [.NET Framework 4.8 run
 Download the Windows x64 MSI and its matching `.sha256` file from the same [GitHub release](https://github.com/FrankRiverr/PwshPushpin/releases). The MSI is unsigned. Confirm the source before checking the file. To build the installer locally, follow the [release guide](RELEASE.md#build-the-installer).
 
 ```powershell
-$package = '.\PwshPushpin-1.1.1-win-x64.msi'
+$package = '.\PwshPushpin-1.1.2-win-x64.msi'
 $digest = Get-Content -LiteralPath "$package.sha256" -Raw -ErrorAction Stop
 $expected = ($digest.Trim() -split '\s+')[0]
 if ((Get-FileHash -LiteralPath $package -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) {
@@ -23,7 +23,7 @@ if ((Get-FileHash -LiteralPath $package -Algorithm SHA256 -ErrorAction Stop).Has
 }
 ```
 
-Double-click the verified MSI, review the destination, and choose **Install**. Setup requires administrator approval and installs to `%ProgramFiles%\PowerShell\Modules\PwshPushpin\1.1.1`. Leave **Start the prewarm manager at logon** unchecked for the default installation or check it for the installing user. When logon startup is selected, setup checks for conflicting tasks before starting the installation transaction.
+Double-click the verified MSI, review the destination, and choose **Install**. Setup requires administrator approval and installs to `%ProgramFiles%\PowerShell\Modules\PwshPushpin\1.1.2`. Leave **Start the prewarm manager at logon** unchecked for the default installation or check it for the installing user. When logon startup is selected, setup checks for conflicting tasks before starting the installation transaction.
 
 The MSI also asks .NET Framework to precompile shared startup code. This can add time to setup. Both ordinary and prewarmed tasks can benefit. The manager can stay off. To uninstall, open **Settings > Apps > Installed apps**.
 
@@ -36,7 +36,7 @@ The MSI also asks .NET Framework to precompile shared startup code. This can add
 .\installer\Install-CurrentUser.ps1
 ```
 
-Add `-Prewarm` to the install command to register the manager at logon. The script uses `PowerShell\Modules\PwshPushpin\1.1.1` under your Windows Documents folder, even when redirected. It needs no administrator rights, skips machine-wide precompilation and stops if that version already exists. Keep the matching checkout for [current-user removal](PwshPushpin/GUIDELINES.md#uninstall).
+Add `-Prewarm` to the install command to register the manager at logon. The script uses `PowerShell\Modules\PwshPushpin\1.1.2` under your Windows Documents folder, even when redirected. It needs no administrator rights, skips machine-wide precompilation and stops if that version already exists. Keep the matching checkout for [current-user removal](PwshPushpin/GUIDELINES.md#uninstall).
 
 ### Verify installation
 
@@ -134,13 +134,23 @@ $manager = Get-Starter -Manager
 & $manager start
 New-Starter { Get-Date } -OutputFile .\clock.exe -Prewarm
 .\clock.exe
-& $manager status | ConvertFrom-Csv | Select-Object Group, Engine, ReadyCount, Hits
+& $manager status | ConvertFrom-Csv | Select-Object Scope, Group, Engine, ReadyCount, Hits
 & $manager stop
 ```
 
 The default group shares one standby per engine across compatible tasks in the same Windows sign-in. Each worker runs once. If the manager is missing or busy, the EXE starts PowerShell directly. After the manager commits to a task, the launcher never retries it automatically. Try `Invoke-Starter .\hello.exe -Prewarm` to request a worker without changing the file.
 
 Use `& $manager register` or `& $manager unregister` to change the logon setting for the current user. See [optional prewarming](PwshPushpin/GUIDELINES.md#optional-prewarming) for grouping, terminal presets, fallback and removal.
+
+An ordinary EXE launched from an elevated prompt uses only elevated workers. Start the manager in that prompt, or opt in to [on-demand startup](PwshPushpin/GUIDELINES.md#start-elevated-workers-on-demand) with the MSI installed. The logon task stays at standard privilege. Use `& $manager status --scope current` to see only the current scope.
+
+### Refresh a prewarm EXE
+
+After upgrading from 1.1.0 or 1.1.1, existing EXEs still run independently. Refresh the outer launcher to use this manager. The standalone EXE, task ID, script, snapshot and group stay intact.
+
+```powershell
+Set-Starter .\clock.exe -UpdateDecorator -InPlace -BackupFile .\clock-before.exe
+```
 
 ### Upgrade an existing 1.0.0 task
 
