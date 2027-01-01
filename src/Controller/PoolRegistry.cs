@@ -6,9 +6,11 @@ namespace PwshPushpin.Runtime {
     internal sealed class PoolRegistry : IDisposable {
         private readonly List<DesktopPool> pools = new();
         private readonly int idle;
+        private readonly DesktopLevel level;
 
         internal PoolRegistry(ServiceOptions options) {
             idle = options.IdleSeconds;
+            level = options.Policy.Level;
             try {
                 var scheduling = new PreparationQueue();
                 DispatchReader reader = null;
@@ -41,7 +43,7 @@ namespace PwshPushpin.Runtime {
         }
 
         internal string Status() {
-            var response = new PoolReport();
+            var response = new PoolReport(level);
             foreach (var pool in pools) {
                 pool.AppendStatus(response, idle);
             }

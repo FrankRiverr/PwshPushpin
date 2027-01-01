@@ -59,7 +59,7 @@ namespace PwshPushpin.Runtime {
                 case (byte)ControlOperation.Stop when ControlProtocol.Peer.IsClient(pipe, out _):
                     closing = true;
                     break;
-                case (byte)ControlOperation.Status when ControlProtocol.Peer.IsClient(pipe, out _):
+                case (byte)ControlOperation.Status when ControlProtocol.Peer.IsStatusReader(pipe):
                     break;
                 default:
                     return;

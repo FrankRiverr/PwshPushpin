@@ -10,6 +10,7 @@ namespace PwshPushpin.Runtime {
                 var options = new ControllerOptions(args);
                 return options.Command switch {
                     "run" => RunTask(options),
+                    "status" => Status(options),
                     "terminal" => new TerminalClient(new TerminalOptions(options, ControllerPolicy.Current), entered).Run(),
                     "start" or "serve" or "validate" => Service(options.Command, ServiceOptions.Parse(options, ControllerPolicy.Current)),
                     _ => SimpleCommand(options)
@@ -18,6 +19,16 @@ namespace PwshPushpin.Runtime {
                 Console.Error.WriteLine("Pushpin controller: " + ex.GetBaseException().Message);
                 return 1;
             }
+        }
+
+        private static int Status(ControllerOptions options) {
+            DesktopIdentity.Current.RequireInteractive();
+            var flags = options.Flags("--scope");
+            if (flags.TryGetValue("--scope", out var value) && value != "current") {
+                throw new ArgumentException("Use status for visible pools or status --scope current for this desktop.");
+            }
+
+            return ControlClient.Status(includeLinked: value == null);
         }
 
         private static int RunTask(ControllerOptions args) {
@@ -57,11 +68,9 @@ namespace PwshPushpin.Runtime {
                 case "unregister":
                 case "registration":
                     return StartupClient.Execute(options.Command);
-                case "status":
                 case "stop":
                     DesktopIdentity.Current.RequireInteractive();
-                    var operation = options.Command == "stop" ? ControlOperation.Stop : ControlOperation.Status;
-                    return ControlClient.Execute(operation);
+                    return ControlClient.Stop();
                 default:
                     throw new ArgumentException("Unknown controller command. Use help.");
             }
@@ -73,7 +82,8 @@ namespace PwshPushpin.Runtime {
             Console.WriteLine("Pushpin.Controller config-path | validate [--config file.json]");
             Console.WriteLine("Pushpin.Controller run file.exe [--group ID | --cold]");
             Console.WriteLine("Pushpin.Controller terminal [--group ID] [--config file.json] [--cold] [--inherit] [--profile | --preset file.psd1] [--pwsh path] [--metrics]");
-            Console.WriteLine("Pushpin.Controller status | stop | register | unregister | registration");
+            Console.WriteLine("Pushpin.Controller status [--scope current] | stop | register | unregister | registration");
+            Console.WriteLine("Start, stop and dispatch use the current desktop only. Elevated status includes the paired standard desktop.");
         }
     }
 }

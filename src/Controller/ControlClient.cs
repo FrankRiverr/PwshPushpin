@@ -1,8 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Pipes;
-using System.Security.Principal;
 using System.Threading;
 
 namespace PwshPushpin.Runtime {
@@ -12,15 +10,34 @@ namespace PwshPushpin.Runtime {
         private const int StartupLockMs = StartupTimeoutMs + 2000;
         private const int PollMs = 60;
 
-        internal static int Execute(ControlOperation operation) {
-            var response = Query(operation, out _);
+        internal static int Stop() {
+            return Print(ControlRequest.Stop.Send(out _));
+        }
+
+        internal static int Status(bool includeLinked) {
+            string current = ControlRequest.Status.Send(out _);
+            return Print(includeLinked ? IncludeStandard(current) : current);
+        }
+
+        private static int Print(string response) {
             if (response == null) {
-                Console.Error.WriteLine("No matching desktop controller is available.");
+                Console.Error.WriteLine($"No matching desktop controller is available for {DesktopIdentity.Current.Scope.Level}.");
                 return 3;
             }
 
             Console.WriteLine(response);
             return 0;
+        }
+
+        private static string IncludeStandard(string current) {
+            try {
+                return PoolStatus.Combine(current, ControlRequest.ReadLinkedStatus());
+            } catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or
+                    UnauthorizedAccessException or InvalidOperationException or OperationCanceledException) {
+                Console.Error.WriteLine("The linked standard controller could not be verified. " + ex.Message);
+            }
+
+            return current;
         }
 
         internal static int Start(ServiceOptions options) {
@@ -34,9 +51,9 @@ namespace PwshPushpin.Runtime {
             }
 
             try {
-                string existing = Query(ControlOperation.Status, out _);
+                string existing = ControlRequest.Status.Send(out _);
                 if (existing != null) {
-                    return ReportStartup(existing, PoolReport.CheckActive(existing, options));
+                    return ReportStartup(existing, PoolStatus.CheckActive(existing, options));
                 }
 
                 using var child = WindowsConsole.StartController(options.ServeArguments);
@@ -55,7 +72,7 @@ namespace PwshPushpin.Runtime {
 
                 string status = Poll(child.Id);
                 if (status != null) {
-                    var readiness = PoolReport.CheckActive(status, options);
+                    var readiness = PoolStatus.CheckActive(status, options);
                     if (!readiness.Starting || watch.ElapsedMilliseconds > ReadinessTimeoutMs) {
                         return ReportStartup(status, readiness);
                     }
@@ -69,7 +86,7 @@ namespace PwshPushpin.Runtime {
 
         private static string Poll(int expectedPid) {
             try {
-                string response = Query(ControlOperation.Status, out int pid);
+                string response = ControlRequest.Status.Send(out int pid);
                 return pid == expectedPid ? response : null;
             } catch (Exception ex) when (ex is IOException or ObjectDisposedException) {
                 // Only retry a read-only startup observation. Never repeat a task or a stop request.
@@ -85,25 +102,6 @@ namespace PwshPushpin.Runtime {
             }
 
             return 0;
-        }
-
-        private static string Query(ControlOperation operation, out int pid) {
-            pid = 0;
-            using var pipe = new NamedPipeClientStream(".", ControlProtocol.Key, PipeDirection.InOut,
-                PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
-            try {
-                pipe.Connect(ControlProtocol.ConnectMs);
-            } catch (TimeoutException) {
-                return null;
-            }
-
-            using var deadline = PrewarmWire.Deadline(pipe, ControlProtocol.QueryMs);
-            if (!ControlProtocol.Peer.IsServer(pipe, out pid)) {
-                throw new InvalidOperationException("Unexpected control endpoint.");
-            }
-
-            pipe.WriteByte((byte)operation);
-            return ControlProtocol.Receive(pipe);
         }
     }
 }

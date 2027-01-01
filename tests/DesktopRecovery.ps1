@@ -15,7 +15,7 @@ $expectedColumns = @(
     'Failures,SourceUs,StageUs,ApplyUs,ConsoleUs,Deferred,TerminalWorker,TerminalReady,LastEditor'
     'Changes,Removals,Methods,Preset,PrepareInput,EditorSlots,Source,Group,Purpose,Spec,IdleSeconds'
     'FailureStep,FailureReason,FailureStepUs,FailureTotalUs,BindUs,DecodeUs,RestoreUs,ReadUs,UnprotectUs'
-    'ParseUs'
+    'ParseUs,Scope'
 ) -join ','
 
 foreach ($arguments in @(
@@ -25,6 +25,9 @@ foreach ($arguments in @(
     @('validate', 'both', '--slots', '1,1,1'),
     @('validate', 'both', '--group', '-bad'),
     @('status', '--cold'),
+    @('status', '--scope', 'elevated'),
+    @('stop', '--scope', 'current'),
+    @('start', '--scope', 'standard'),
     @('run', $file.FullName, '--cold', '--group', '1'),
     @('terminal', '--refill-ms', '2001')
 )) {
@@ -54,19 +57,19 @@ try {
             Assert-Warm ($p.WaitForExit(16000) -and $client.Reply.Wait(1000) -and $client.Details.Wait(1000)) 'concurrent start is bounded'
             Assert-Warm (!$p.ExitCode) "start $($client.Details.Result)"
             $table = $client.Reply.Result
-            Assert-Warm (($table -split '\r?\n')[0] -ceq $expectedColumns) 'status column order'
             $slots = @($table | ConvertFrom-Csv)
-            foreach ($slot in $slots) {
-                Assert-Warm ($slot.State -ceq 'Ready' -and $slot.ReadyCount -eq '1' -and
-                    $slot.Worker -ceq $slot.ReadyPids -and $slot.IdleSeconds -eq '90' -and
-                    $slot.Spec -cmatch '^[A-F0-9]{64}$') 'status column alignment'
-            }
-
             if (!$script:controller) {
                 $process = [Diagnostics.Process]::GetProcessById([int]$slots[0].Controller)
                 Assert-Warm ($process.MainModule.FileName -eq $script:ctl) 'only the fixture controller can be stopped'
                 $script:controller = $process
                 $first = $slots
+            }
+
+            Assert-Warm (($table -split '\r?\n')[0] -ceq $expectedColumns) 'status column order'
+            foreach ($slot in $slots) {
+                Assert-Warm ($slot.Scope -ceq 'Standard' -and $slot.State -ceq 'Ready' -and $slot.ReadyCount -eq '1' -and
+                    $slot.Worker -ceq $slot.ReadyPids -and $slot.IdleSeconds -eq '90' -and
+                    $slot.Spec -cmatch '^[A-F0-9]{64}$') 'status column alignment'
             }
 
             Assert-Warm ($slots.Count -eq 2 -and ($slots.Worker -join '/') -eq ($first.Worker -join '/') -and

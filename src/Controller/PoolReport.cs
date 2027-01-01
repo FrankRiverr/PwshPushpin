@@ -1,21 +1,23 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using System.Text;
 
 namespace PwshPushpin.Runtime {
-    internal readonly record struct PoolReadiness(bool Starting, bool Failed);
-
     internal sealed class PoolReport {
-        private const string StateColumn = "State";
-        private const string SpecColumn = "Spec";
-        private const string IdleSecondsColumn = "IdleSeconds";
+        internal const string StateColumn = "State";
+        internal const string SpecColumn = "Spec";
+        internal const string IdleSecondsColumn = "IdleSeconds";
+        internal const string ScopeColumn = "Scope";
 
+        private readonly DesktopLevel level;
         private readonly StringBuilder header = new();
         private readonly StringBuilder rows = new();
         private bool firstRow = true;
         private int fields;
+
+        internal PoolReport(DesktopLevel level) {
+            this.level = level;
+        }
 
         internal void Append(PoolSpec spec, StandbyQueue ready, PoolActivity activity,
                 PoolState state, int deferred, int idle) {
@@ -87,6 +89,7 @@ namespace PwshPushpin.Runtime {
             Field("ReadUs", progress?.ReadUs);
             Field("UnprotectUs", progress?.UnprotectUs);
             Field("ParseUs", progress?.ParseUs);
+            Field(ScopeColumn, level);
             firstRow = false;
         }
 
@@ -110,40 +113,5 @@ namespace PwshPushpin.Runtime {
         }
 
         public override string ToString() => header.ToString() + rows.ToString();
-
-        internal static PoolReadiness CheckActive(string response, ServiceOptions expected) {
-            var lines = response.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-            if (lines.Length < 2) {
-                throw new InvalidOperationException("The controller returned no pool status.");
-            }
-
-            var columns = lines[0].Split(',');
-            int spec = Array.IndexOf(columns, SpecColumn);
-            int idle = Array.IndexOf(columns, IdleSecondsColumn);
-            int state = Array.IndexOf(columns, StateColumn);
-            if (spec < 0 || idle < 0 || state < 0) {
-                throw new InvalidOperationException("Unexpected pool status header.");
-            }
-
-            var pending = new HashSet<string>(expected.Pools.Select(p => p.Identity), StringComparer.Ordinal);
-            bool starting = false;
-            bool failed = false;
-            foreach (var line in lines.Skip(1)) {
-                string[] values = line.Split(',');
-                if (values.Length != columns.Length || !pending.Remove(values[spec]) ||
-                        values[idle] != expected.IdleSeconds.ToString(CultureInfo.InvariantCulture)) {
-                    throw new InvalidOperationException("A different configuration is active. Stop it before reconfiguring.");
-                }
-
-                starting |= values[state] == nameof(PoolState.Starting);
-                failed |= values[state] == nameof(PoolState.Failed);
-            }
-
-            if (pending.Count != 0) {
-                throw new InvalidOperationException("The active groups differ from the selected configuration.");
-            }
-
-            return new PoolReadiness(starting, failed);
-        }
     }
 }
