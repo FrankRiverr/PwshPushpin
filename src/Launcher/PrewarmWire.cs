@@ -3,13 +3,12 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
-using System.Security.Principal;
 using System.Text;
 using System.Threading;
 
 namespace PwshPushpin.Runtime {
     internal static class PrewarmWire {
-        internal const byte Version = 5;
+        internal const byte Version = 6;
         internal const byte Preparing = 0x50, Ready = StandbyAssignment.Ready, Commit = StandbyAssignment.Commit;
         internal const int AdmissionMs = 2400;
         internal const int TaskBindingMs = 5000;
@@ -51,12 +50,6 @@ namespace PwshPushpin.Runtime {
             bool ok = server ? GetNamedPipeClientProcessId(handle, out id) : GetNamedPipeServerProcessId(handle, out id);
             GC.KeepAlive(pipe);
             return ok ? (int)id : 0;
-        }
-
-        internal static bool UserContext() {
-            using (var id = WindowsIdentity.GetCurrent()) {
-                return !id.IsSystem && !new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
-            }
         }
 
         internal static byte InputType(string source) {

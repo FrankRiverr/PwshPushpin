@@ -56,7 +56,7 @@ namespace PwshPushpin.Runtime {
 #else
                         string expected = ControllerBuild.Sha256;
 #endif
-                        if (!DesktopIdentity.IsController(pipe, false, expected, out controller)) {
+                        if (!new DesktopControllerPeer(expected).IsServer(pipe, out controller)) {
                             return false;
                         }
 

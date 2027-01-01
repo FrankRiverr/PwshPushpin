@@ -29,8 +29,7 @@ namespace PwshPushpin.Runtime {
             try {
                 bool hasPreset = profile.Spec.Preset != null;
                 Session.PrepareStandby(hasPreset);
-                gate = new NamedPipeServerStream("Pushpin.Wait." + Path.GetFileName(Session.Root),
-                    PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PrewarmWire.Private);
+                gate = DesktopChannel.Create("Pushpin.Wait." + Path.GetFileName(Session.Root), true);
                 Child = WindowsConsole.Start(profile.StartInfo(Session.Root), "Hidden");
                 if (hasPreset) {
                     earlyOutput = Child.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
@@ -59,7 +58,7 @@ namespace PwshPushpin.Runtime {
                 throw new IOException("The worker exited before readiness. " + Child.StandardError.ReadToEnd());
             }
 
-            if (PrewarmWire.Peer(gate, true) != Child.Id) {
+            if (PrewarmWire.Peer(gate, true) != Child.Id || !DesktopIdentity.Current.MatchesClient(gate, Child)) {
                 throw new IOException("Unexpected prewarm worker.");
             }
 
@@ -71,7 +70,7 @@ namespace PwshPushpin.Runtime {
         internal void Stage(DesktopRequest desktop, DispatchProgress progress) {
             var plan = desktop.Plan;
             if (Profile.Spec.Terminal || Child.HasExited || !Directory.Exists(plan.Package.Data.DirectoryName) ||
-                    !PrewarmWire.UserContext()) {
+                    !DesktopIdentity.Current.Available) {
                 throw new InvalidOperationException("The prepared worker is no longer eligible.");
             }
 
@@ -110,7 +109,7 @@ namespace PwshPushpin.Runtime {
         }
 
         internal TerminalReceipt StageTerminal(TerminalLaunch launch) {
-            if (!Profile.Spec.Terminal || Child.HasExited || !PrewarmWire.UserContext()) {
+            if (!Profile.Spec.Terminal || Child.HasExited || !DesktopIdentity.Current.Available) {
                 throw new IOException("Terminal worker is unavailable.");
             }
 

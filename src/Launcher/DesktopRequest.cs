@@ -135,7 +135,7 @@ namespace PwshPushpin.Runtime {
             }
 
             using (var client = Process.GetProcessById(pid)) {
-                if (!DesktopIdentity.Current.Matches(pipe, client, true)) {
+                if (!DesktopIdentity.Current.MatchesClient(pipe, client)) {
                     return null;
                 }
 
@@ -179,7 +179,7 @@ namespace PwshPushpin.Runtime {
             }
 
             if (frame.Manager) {
-                if (!DesktopIdentity.IsController(pipe, true, ControlProtocol.Digest, out int owner) || owner != client.Id) {
+                if (!ControlProtocol.Peer.IsClient(pipe, out int owner) || owner != client.Id) {
                     return null;
                 }
             } else if (!String.Equals(path, profile.Caller, StringComparison.OrdinalIgnoreCase)) {

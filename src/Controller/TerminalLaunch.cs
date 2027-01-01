@@ -15,7 +15,7 @@ namespace PwshPushpin.Runtime {
         internal byte[] Body { get; private set; }
 
         internal static TerminalLaunch Read(PipeStream pipe) {
-            if (!DesktopIdentity.IsController(pipe, true, ControlProtocol.Digest, out int client)) {
+            if (!ControlProtocol.Peer.IsClient(pipe, out int client)) {
                 throw new InvalidDataException("Unexpected terminal client.");
             }
 

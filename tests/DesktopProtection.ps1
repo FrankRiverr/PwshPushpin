@@ -9,11 +9,14 @@ $task = New-Starter -Prewarm {
 } -Snapshot Light -OutputMode Result -OutputFile .\fixed.exe
 
 $package = [PwshPushpin.Runtime.Package]::Open($task.FullName)
-$type = $package.GetType().Assembly.GetType('PwshPushpin.Runtime.DesktopIdentity')
-$identity = $type.GetField('Current', [Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
-$wire = $package.GetType().Assembly.GetType('PwshPushpin.Runtime.PrewarmWire')
-$version = $wire.GetField('Version', [Reflection.BindingFlags]'NonPublic,Static').GetRawConstantValue()
-$name = $type.GetMethod('Key', [Reflection.BindingFlags]'NonPublic,Instance').Invoke($identity, @('pwsh.exe')) + '.groups.1.task'
+$assembly = $package.GetType().Assembly
+$flags = [Reflection.BindingFlags]'NonPublic,Static'
+$wire = $assembly.GetType('PwshPushpin.Runtime.PrewarmWire', $true)
+$version = $wire.GetField('Version', $flags).GetRawConstantValue()
+$groups = $assembly.GetType('PwshPushpin.Runtime.PrewarmGroup', $true)
+$endpoint = $groups.GetMethod('Endpoint', $flags)
+Assert-Warm ($null -ne $endpoint) 'locate the runtime endpoint factory'
+$name = $endpoint.Invoke($null, @('pwsh.exe', $package.Group, $false))
 
 function Connect-TestChannel {
     $options = [IO.Pipes.PipeOptions]::Asynchronous -bor [IO.Pipes.PipeOptions]::CurrentUserOnly

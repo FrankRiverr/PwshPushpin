@@ -13,10 +13,12 @@ namespace PwshPushpin.Runtime {
         internal const int ResponseMs = 2000;
         internal const int QueryMs = ResponseMs + PrewarmWire.ReplyMarginMs;
         private const int MaxResponseBytes = 16 * 1024 * 1024;
-        private static readonly Lazy<string> digest = new(() => DesktopIdentity.FileDigest(Environment.ProcessPath));
+        private static readonly Lazy<string> digest = new(() => TaskDigest.FromFile(Environment.ProcessPath));
+        private static readonly Lazy<DesktopControllerPeer> peer = new(() => new DesktopControllerPeer(Digest));
 
         internal static string Digest => digest.Value;
-        internal static string Key { get; } = DesktopIdentity.Current.Key("control");
+        internal static DesktopControllerPeer Peer => peer.Value;
+        internal static string Key => DesktopIdentity.Current.Scope.ControlKey;
 
         internal static void Send(PipeStream pipe, string response) {
             var data = Encoding.UTF8.GetBytes(response);

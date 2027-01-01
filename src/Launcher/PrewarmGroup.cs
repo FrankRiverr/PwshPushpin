@@ -25,7 +25,7 @@ namespace PwshPushpin.Runtime {
 
 #if !STANDARD_PUSHPIN
         internal static string Endpoint(string engine, string id, bool interactive) {
-            return DesktopIdentity.Current.Key(engine) + ".groups." + Normalize(id) +
+            return DesktopIdentity.Current.Scope.Key(engine) + ".groups." + Normalize(id) +
                 (interactive ? ".terminal" : ".task");
         }
 #endif

@@ -46,7 +46,8 @@ namespace PwshPushpin.Runtime {
 
                 try {
                     Respond(pipe, registry);
-                } catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException) {
+                } catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException or
+                        UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException) {
                     // A status client can disconnect without affecting active tasks.
                 }
             }
@@ -54,15 +55,11 @@ namespace PwshPushpin.Runtime {
 
         private void Respond(NamedPipeServerStream pipe, PoolRegistry registry) {
             using var deadline = PrewarmWire.Deadline(pipe, ControlProtocol.ResponseMs);
-            if (!DesktopIdentity.IsController(pipe, true, ControlProtocol.Digest, out _)) {
-                return;
-            }
-
             switch (pipe.ReadByte()) {
-                case (byte)ControlOperation.Stop:
+                case (byte)ControlOperation.Stop when ControlProtocol.Peer.IsClient(pipe, out _):
                     closing = true;
                     break;
-                case (byte)ControlOperation.Status:
+                case (byte)ControlOperation.Status when ControlProtocol.Peer.IsClient(pipe, out _):
                     break;
                 default:
                     return;

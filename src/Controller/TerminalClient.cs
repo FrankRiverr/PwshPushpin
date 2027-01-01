@@ -34,7 +34,7 @@ namespace PwshPushpin.Runtime {
             timeline?.Prepared();
             int pid = 0;
             try {
-                int? code = options.Cold ? null : TryHandoff(data, environmentUs, out pid);
+                int? code = options.Cold || !DesktopIdentity.Current.Available ? null : TryHandoff(data, environmentUs, out pid);
                 bool hit = code.HasValue;
                 if (!hit) {
                     code = Cold(data, options.Preset, out pid);
@@ -88,9 +88,9 @@ namespace PwshPushpin.Runtime {
                     pipe.Connect(15);
                     timeline?.Connected();
                     using (var deadline = PrewarmWire.Deadline(pipe, TerminalLaunch.ClientMs)) {
-                        string digest = ControlProtocol.Digest;
+                        var peer = ControlProtocol.Peer;
                         timeline?.LocalVerified();
-                        if (!DesktopIdentity.IsController(pipe, false, digest, out int controller)) {
+                        if (!peer.IsServer(pipe, out int controller)) {
                             return null;
                         }
 

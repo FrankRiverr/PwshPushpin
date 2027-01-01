@@ -19,6 +19,14 @@ namespace PwshPushpin.Runtime {
 #endif
         }
 
+#if !STANDARD_PUSHPIN
+        internal static string FromFile(string path) {
+            using (var file = File.OpenRead(path)) {
+                return FromStream(file);
+            }
+        }
+#endif
+
         internal static string FromStream(Stream stream) {
 #if DESKTOP_CONTROLLER
             return Convert.ToHexString(SHA256.HashData(stream));

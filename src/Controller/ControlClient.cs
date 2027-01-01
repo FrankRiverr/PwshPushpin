@@ -98,7 +98,7 @@ namespace PwshPushpin.Runtime {
             }
 
             using var deadline = PrewarmWire.Deadline(pipe, ControlProtocol.QueryMs);
-            if (!DesktopIdentity.IsController(pipe, false, ControlProtocol.Digest, out pid)) {
+            if (!ControlProtocol.Peer.IsServer(pipe, out pid)) {
                 throw new InvalidOperationException("Unexpected control endpoint.");
             }
 
