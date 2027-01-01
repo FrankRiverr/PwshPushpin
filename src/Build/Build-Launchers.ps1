@@ -113,7 +113,7 @@ $baseCatalog = 'internal static class PublishedBases { internal static readonly 
     ($publishedIds -join ', ') + ' }; }'
 [IO.File]::WriteAllText("$Stage\PublishedBases.cs", $baseCatalog, [Text.Encoding]::ASCII)
 
-$sources += "$Stage\BuildInfo.cs", "$src\MachineLayout.cs", "$Stage\ControllerBuild.cs", "$src\Shared\StandbyAssignment.cs"
+$sources += "$Stage\BuildInfo.cs", "$src\MachineLayout.cs", "$src\DemandConsent.cs", "$Stage\ControllerBuild.cs", "$src\Shared\StandbyAssignment.cs"
 $sources += [IO.Directory]::GetFiles("$src\Launcher", 'Desktop*.cs')
 $sources += "$src\Launcher\PrewarmClient.cs", "$src\Launcher\PrewarmWire.cs"
 

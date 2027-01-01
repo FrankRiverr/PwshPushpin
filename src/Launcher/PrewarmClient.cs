@@ -26,8 +26,18 @@ namespace PwshPushpin.Runtime {
             this.group = PrewarmGroup.Normalize(group);
         }
 
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool WaitNamedPipeW(string name, uint timeout);
+
+        private static string ExpectedController {
+            get {
+#if DESKTOP_CONTROLLER
+                return ControlProtocol.Digest;
+#else
+                return ControllerBuild.Sha256;
+#endif
+            }
+        }
 
         public bool TryExecute(LaunchPlan plan, Receipt receipt) {
             bool committed = false;
@@ -38,6 +48,12 @@ namespace PwshPushpin.Runtime {
 
                 string key = PrewarmGroup.Endpoint(plan.Package.Data.Engine, group, false);
                 if (!WaitNamedPipeW(@"\\.\pipe\" + key, 20)) {
+                    const int FileNotFound = 2;
+                    if (Marshal.GetLastWin32Error() == FileNotFound && DesktopIdentity.Current.Elevated &&
+                            DesktopRequest.Create(plan, Native) != null) {
+                        DesktopActivation.Request(ExpectedController);
+                    }
+
                     return false;
                 }
 
@@ -51,12 +67,7 @@ namespace PwshPushpin.Runtime {
                     pipe.Connect(40);
                     int controller;
                     using (var timeout = PrewarmWire.Deadline(pipe, PrewarmWire.AdmissionMs + PrewarmWire.ReplyMarginMs)) {
-#if DESKTOP_CONTROLLER
-                        string expected = ControlProtocol.Digest;
-#else
-                        string expected = ControllerBuild.Sha256;
-#endif
-                        if (!new DesktopControllerPeer(expected).IsServer(pipe, out controller)) {
+                        if (!new DesktopControllerPeer(ExpectedController).IsServer(pipe, out controller)) {
                             return false;
                         }
 

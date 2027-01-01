@@ -11,6 +11,8 @@ namespace PwshPushpin.Runtime {
                 return options.Command switch {
                     "run" => RunTask(options),
                     "status" => Status(options),
+                    "on-demand" => new DemandStartup(ControllerPolicy.Current).Configure(options),
+                    "serve-on-demand" => new DemandStartup(ControllerPolicy.Current).Serve(options),
                     "terminal" => new TerminalClient(new TerminalOptions(options, ControllerPolicy.Current), entered).Run(),
                     "start" or "serve" or "validate" => Service(options.Command, ServiceOptions.Parse(options, ControllerPolicy.Current)),
                     _ => SimpleCommand(options)
@@ -79,6 +81,7 @@ namespace PwshPushpin.Runtime {
         private static void Help() {
             Console.WriteLine("Pushpin.Controller start|serve [--config file.json]");
             Console.WriteLine("Pushpin.Controller start [both|pwsh|powershell] [idleSeconds] [absolutePwsh] [--slots N[,M]] [--fresh] [--group ID]");
+            Console.WriteLine("Pushpin.Controller on-demand [enable | disable | status] (elevated MSI installation only)");
             Console.WriteLine("Pushpin.Controller config-path | validate [--config file.json]");
             Console.WriteLine("Pushpin.Controller run file.exe [--group ID | --cold]");
             Console.WriteLine("Pushpin.Controller terminal [--group ID] [--config file.json] [--cold] [--inherit] [--profile | --preset file.psd1] [--pwsh path] [--metrics]");

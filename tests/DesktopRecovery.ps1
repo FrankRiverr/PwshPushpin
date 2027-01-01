@@ -28,6 +28,7 @@ foreach ($arguments in @(
     @('status', '--scope', 'elevated'),
     @('stop', '--scope', 'current'),
     @('start', '--scope', 'standard'),
+    @('on-demand', 'enable'),
     @('run', $file.FullName, '--cold', '--group', '1'),
     @('terminal', '--refill-ms', '2001')
 )) {

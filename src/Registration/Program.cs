@@ -65,6 +65,7 @@ namespace PwshPushpin.Registration {
                     return new NativeImage(location).Remove();
                 case "drain":
                     Maintenance.Drain(location);
+                    DemandConsent.RemoveOwned(location.DirectoryName);
                     break;
                 case "install":
                     if (!File.Exists(location.ManagerPath) || !File.Exists(location.ActionPath)) {

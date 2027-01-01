@@ -46,5 +46,14 @@ namespace PwshPushpin.Runtime {
                 ElevatedStorage.CheckFile(path);
             }
         }
+
+        internal DemandConsent RequireConsentStore() {
+            if (!Elevated || !string.Equals(Environment.ProcessPath, MachineLayout.Controller, StringComparison.OrdinalIgnoreCase)) {
+                throw new InvalidOperationException("Use the installed controller from an elevated interactive desktop.");
+            }
+
+            CheckFile(Environment.ProcessPath);
+            return new DemandConsent(scope.User);
+        }
     }
 }

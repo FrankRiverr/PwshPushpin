@@ -85,7 +85,15 @@ namespace PwshPushpin.Runtime {
                 timeline?.Located();
                 using (var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut,
                         PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, TokenImpersonationLevel.Identification)) {
-                    pipe.Connect(15);
+                    try {
+                        pipe.Connect(15);
+                    } catch (TimeoutException) {
+                        if (DesktopIdentity.Current.Elevated) {
+                            DesktopActivation.Request(ControlProtocol.Digest);
+                        }
+
+                        return null;
+                    }
                     timeline?.Connected();
                     using (var deadline = PrewarmWire.Deadline(pipe, TerminalLaunch.ClientMs)) {
                         var peer = ControlProtocol.Peer;

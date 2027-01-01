@@ -111,6 +111,13 @@ namespace PwshPushpin.Runtime {
             return GetConsoleCP() != 0 || AttachConsole(UInt32.MaxValue);
         }
 
+#if !STANDARD_PUSHPIN
+        internal static void StartOnDemand(string controller) {
+            const int NoWindow = 0x08000000;
+            StartNative(controller, "serve-on-demand", NoWindow, IntPtr.Zero, Path.GetDirectoryName(controller)).Dispose();
+        }
+#endif
+
 #if DESKTOP_CONTROLLER
         internal static Process StartController(string arguments) {
             const int NoWindow = 0x08000000;

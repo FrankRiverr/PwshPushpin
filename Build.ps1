@@ -35,8 +35,8 @@ if ($LauncherModule) {
     & "$build\Build-LauncherSet.ps1" -Compiler $compiler -Stage $stage -Layout $layout -Version $version
 }
 
-$registration = [IO.Directory]::GetFiles("$src\Registration", '*.cs') + @("$stage\BuildInfo.cs", "$src\MachineLayout.cs", $fileVersion)
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /r:Microsoft.CSharp.dll /r:System.Xml.Linq.dll `
+$registration = [IO.Directory]::GetFiles("$src\Registration", '*.cs') + @("$stage\BuildInfo.cs", "$src\MachineLayout.cs", "$src\DemandConsent.cs", $fileVersion)
+& $compiler /nologo /target:winexe /define:SETUP /platform:x64 /optimize+ /r:Microsoft.CSharp.dll /r:System.Xml.Linq.dll `
     "/out:$stage\Pushpin.Startup.exe" @registration
 if ($LASTEXITCODE) {
     throw 'The registration adapter failed to compile.'

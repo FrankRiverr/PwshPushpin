@@ -9,7 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(Stage)\BuildInfo.cs;$(Stage)\ControllerTemplates.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)MachineLayout.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MachineLayout.cs;$(MSBuildThisFileDirectory)DemandConsent.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)Controller\*.cs;$(MSBuildThisFileDirectory)Shared\*.cs;$(MSBuildThisFileDirectory)Launcher\*.cs" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
